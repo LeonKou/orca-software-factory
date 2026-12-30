@@ -1,18 +1,24 @@
 # Software Factory HUD · 软件工厂
 
+**[▶ 观看完整演示 · Watch the 17-second demo](https://leonkou.github.io/orca-software-factory/)**　[MP4](https://leonkou.github.io/orca-software-factory/HUD-demo.mp4) · [WebM](https://leonkou.github.io/orca-software-factory/HUD-demo.webm)
+
+[![并发光标更新项目状态与指标，点击播放完整视频 · Watch the full Software Factory HUD demo](images/hud-preview.gif)](https://leonkou.github.io/orca-software-factory/)
+
+录制使用合成样例。完整视频展示并发光标、指标变化、质量详情和停止后恢复快照。
+
+Recorded with synthetic data. Watch concurrent cursors update the dashboard, open quality details and restore the original snapshot.
+
 A Chinese-language tactical command panel for Orca. Inspect projects, agent verification, delivery queues, decisions, evidence, knowledge, improvement proposals, reports and settings. Open **index.html** directly in a modern browser for the offline sample. Press **启动演示** to animate two to four updates every 1.35–1.95 seconds. Press **停止演示** to restore the snapshot.
 
 面向 Orca 的研发组织本地控制台。下载后双击 **index.html** 即可浏览合成样例。点击 **启动演示**，并发光标将操作概览、质量指标、组织与项目状态。点击 **停止演示** 恢复原值。演示数据只存在于当前页面内存中。
 
-![Software Factory HUD with synthetic projects and agent verification](images/cover.png)
-
 ## Install · 安装
 
-Requires Orca Desktop 1.4.246 or later with plugin support. In Settings → Plugins, search for **Software Factory HUD**, **软件工厂** or **leonkou.software-factory** when the community listing is available. For a direct install, run the command below and review Orca's approval prompt. Open the layers icon in the right sidebar.
+Requires Orca Desktop 1.4.246 or later with plugin support. In Settings → Plugins, search for **Software Factory HUD**, **软件工厂** or **leonkou.software-factory** in the community catalog. For a direct install, run the command below and review Orca's approval prompt. Open the layers icon in the right sidebar.
 
-在支持插件的 Orca 桌面版中，社区目录收录后可在设置 → 插件搜索上述名称。也可以直接执行以下命令，核对发布者和权限后按本机提示确认，从右侧栏打开软件工厂。
+在支持插件的 Orca 桌面版中，可在设置 → 插件搜索上述名称。也可以直接执行以下命令，核对发布者和权限后按本机提示确认，从右侧栏打开软件工厂。
 
-`orca plugin install LeonKou/orca-software-factory@v1.0.0 --json`
+`orca plugin install LeonKou/orca-software-factory@v1.0.1 --json`
 
 To add this repository as a custom catalog, run `orca plugin catalog add LeonKou/orca-software-factory --ref main --json`, review the source and follow the confirmation shown by Orca. Then search in Plugins. 自定义目录与 Git 安装任选一种。请按本机返回的指纹确认。
 

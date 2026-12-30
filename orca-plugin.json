@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory HUD · 软件工厂",
-  "version": "1.0.0",
-  "description": "Tactical command dashboard for local software delivery, agents, quality and handoffs. 研发组织本地控制台，查看项目、智能体、质量与交接，支持并发演示。",
+  "version": "1.0.1",
+  "description": "Tactical dashboard for local delivery, agents and quality. 研发组织本地控制台，查看项目、智能体与交接。演示视频 · Demo → leonkou.github.io/orca-software-factory/ · Read the README",
   "repository": "https://github.com/LeonKou/orca-software-factory",
   "license": "MIT",
   "engines": {
@@ -38,13 +38,15 @@
   },
   "icon": "images/icon.png",
   "cover": {
-    "path": "images/cover.png",
-    "alt": "Software Factory HUD · 项目与智能体核验概览 / synthetic sample"
+    "path": "images/watch-demo.png",
+    "alt": "Software Factory HUD · 扫码看 17 秒实录，或打开 Read the README 查看完整视频。Scan the code or open the README to watch."
   },
   "screenshots": [
     {
       "path": "images/demo.png",
-      "alt": "Simulated parallel updates in the dashboard · 并发光标演示"
+      "alt": "Simulated parallel updates in the dashboard · 并发光标演示",
+      "caption": "Watch the 17-second demo via Read the README · 点击 Read the README 查看完整演示"
     }
-  ]
+  ],
+  "homepage": "https://leonkou.github.io/orca-software-factory/"
 }
