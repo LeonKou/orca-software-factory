@@ -1,7 +1,8 @@
 """Exercise the deployed runtime with temporary Git remotes and no live provider or owner."""
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +14,7 @@ def exercise(root, strategy):
     from adapters import bridge, orca_projects as host
     from core import config, git, meta, read, rows, save, task, transaction
     from library import operate as library
+    import decisions
     import lifecycle
     from lifecycle import operate
     from operations import control
@@ -252,6 +254,55 @@ def exercise(root, strategy):
     assert (source/'cli.py').read_bytes() == (work/'cli.py').read_bytes()
     no_success()
     git(source, 'restore', '--source='+base, '--staged', '--worktree', '--', 'cli.py')
+    # Both an ordinary restore and a CRLF add can produce the exact target tree.
+    # Exercise the gap after apply returns and the exit after the guard rejects.
+    def concurrent_stage(early, crlf):
+        events = []
+        original_run = subprocess.run
+        before = git(source, 'show-ref')
+        content = (work/'cli.py').read_bytes()
+        if crlf:
+            content = content.replace(bytes([10]), bytes([13, 10]))
+
+        def external():
+            if crlf:
+                (source/'cli.py').write_bytes(content)
+                git(source, 'add', '--', 'cli.py')
+            else:
+                git(source, 'restore', '--source='+head, '--staged', '--worktree', '--', 'cli.py')
+            events.append('external')
+
+        def intercept(command, *args, **kwargs):
+            result = original_run(command, *args, **kwargs)
+            if 'apply' in command and '--index' in command and str(source) in command:
+                events.append('apply')
+                if early:
+                    external()
+            return result
+
+        def reject_after_write(*args):
+            if events:
+                if not early:
+                    external()
+                raise ValueError('checksMissing')
+            return dict(proof)
+
+        with patch.object(subprocess, 'run', intercept), patch.object(host, 'reviews', reject_after_write):
+            refused(lambda: act('sync'), 'checksMissing')
+        assert events == ['apply', 'external']
+        assert (source/'cli.py').read_bytes() == content
+        assert git(source, 'write-tree') == git(work, 'rev-parse', head+'^{tree}')
+        assert git(source, 'show-ref') == before and git(source, 'rev-parse', 'HEAD') == base
+        assert json.loads(act('history')[0]['details'])['positions']['primary']['indexPending']
+        refused(lambda: act('sync'), 'dirtyTree')
+        no_success()
+        # The fixture owner has inspected and saved the staged work.
+        git(source, 'restore', '--source='+base, '--staged', '--worktree', '--', 'cli.py')
+
+    git(source, 'config', 'core.autocrlf', 'input')
+    for early in (True, False):
+        for crlf in (True, False):
+            concurrent_stage(early, crlf)
     conflict(lambda: act('sync'), source, 'cli.py')
     no_success()
     # Switch to another branch pointing at the exact same object after fetch.
@@ -278,10 +329,13 @@ def exercise(root, strategy):
     original_patch = artifact.read_bytes()
     previous_evidence = read(notes)['evidence']
 
+    damaged = {path: path.read_bytes()[:10] for path in (artifact, notes)}
+
     def lose_patch(target, revision):
         advance(target, revision)
         if target.path == clone:
-            artifact.unlink()
+            for path, fragment in damaged.items():
+                path.write_bytes(fragment)
 
     with patch.object(lifecycle, 'fast_forward', lose_patch):
         refused(lambda: act('sync'), 'staleReview')
@@ -289,8 +343,11 @@ def exercise(root, strategy):
     no_success()
     with patch.object(host, 'reviews', side_effect=ValueError('checksMissing')):
         refused(lambda: act('sync'), 'checksMissing')
-    assert not artifact.exists()
+    assert all(path.read_bytes() == fragment for path, fragment in damaged.items())
     renewed = act('sync')
+    copies = list(notes.parent.glob('recovery-*'))
+    assert len(copies) == 1
+    assert all((copies[0]/path.name).read_bytes() == fragment for path, fragment in damaged.items())
     assert renewed['operation'] == 'reconfirm' and renewed == act('sync')
     assert artifact.read_bytes() == original_patch and read(notes)['evidence'] != previous_evidence
     refused(lambda: request_record(task_id), 'mergeMissing')
@@ -326,6 +383,17 @@ def exercise(root, strategy):
     synced = act('sync')
     assert synced['recordApproval'] == committed and read(record)['synced'] == commit
     assert len(rows("SELECT id FROM audit_logs WHERE action='ade.sync'")) == 1
+    obsolete = synced['recordApproval']['decision']
+    cached = live/'decision-center/pending'/(obsolete+'.json')
+    assert cached.is_file()
+    with transaction() as db:
+        db.execute("UPDATE decisions SET status='DEFERRED' WHERE id=?", (obsolete,))
+    assert pipeline.verify(item)['result'] == 'PASS'
+    assert not cached.exists()
+    assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
+    approve(act('sync'))
+    synced = act('sync')
+    assert synced['recordApproval']['decision'] != obsolete
     approve(synced['recordApproval'])
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
         findings.append(dict(severity='P1', location='cli.py:1', reason='review again'))
@@ -346,6 +414,14 @@ def exercise(root, strategy):
     assert current['digest'] != synced['recordApproval']['digest']
     approve(current)
     assert record_merge(task_id, commit)['status'] == 'DONE'
+    # Simulate a stale legacy pending row that predates transactional expiry.
+    with transaction() as db:
+        db.execute("UPDATE decisions SET status='PENDING' WHERE id=?", (obsolete,))
+    with patch.object(decisions, 'terminal_context', return_value=dict(method='fixture')):
+        with patch('builtins.input', return_value='approve '+obsolete), redirect_stdout(StringIO()):
+            refused(lambda: decisions.decide(obsolete, 'approve', 30, ''), 'staleReview')
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
     git(source, 'commit', '--allow-empty', '-qm', 'Later')
     git(source, 'push', 'origin', 'trunk')
     assert act('sync')['synced'] == git(source, 'rev-parse', 'HEAD')

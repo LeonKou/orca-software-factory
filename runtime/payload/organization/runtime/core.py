@@ -7,7 +7,6 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -185,24 +184,10 @@ def git_command(root,*args):
     return cmd,env
 
 
-applied_index=ContextVar('applied_index',default=None)
-
-
-def index_identity(index):
-    # Ignore access time. A changed index inode or metadata after apply
-    # invalidates our right to undo it, even when its tree is identical.
-    stat=index.stat()
-    return stat.st_dev,stat.st_ino,stat.st_ctime_ns,stat.st_mtime_ns
-
-
 def git(root,*args):
     cmd,env=git_command(root,*args)
     proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30)
     require(proc.returncode==0,'Git '+args[0]+' 失败 '+SECRET.sub('[redacted]',proc.stderr[:240]))
-    if args[:2]==('apply','--index'):
-        receipt=applied_index.get()
-        if receipt and receipt['path']==root and receipt['patch']==args[-1]:
-            receipt['written']=index_identity(receipt['index'])
     return proc.stdout.rstrip('\n')
 
 

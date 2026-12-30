@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 from urllib.parse import quote
 from adapters import orca_projects as host
-from core import (ROOT, applied_index, audit, clean, digest, git, git_command, index_identity, managed_state, meta, project, read, require, rows,
+from core import (ROOT, audit, clean, digest, git, git_command, managed_state, meta, project, read, require, rows,
                   save, task, transaction, uid)
-from decisions import approval_id, reconcile_pending, request
+from decisions import approval_id, reconcile_pending, request, supersede_registration
 from orchestrator.pipeline import gates, scope as candidate_scope, verify
 
 
@@ -29,6 +29,10 @@ def approval(item,action,proof,receipt=None):
         require(task(item['id'],db)['version']==item['version'],'staleReview')
         args=(db,item['project'],item['id'],'policy',target,key)
         decision=approval_id(*args)
+        if action=='reconfirm':
+            signed=managed_state(item,db).get('handoff',{})
+            if not decision or signed.get('digest')!=key or signed.get('decision')!=decision:
+                supersede_registration(db,item)
         if not decision:
             return dict(decision=request(*args,json.dumps(proof,ensure_ascii=False)),operation=action,digest=key)
         if receipt is not None:
@@ -208,9 +212,15 @@ def confirm_proof(state,proof,tip):
     require(remote(state['repository'],state['default'])[0]==tip,'baselineChanged')
 
 
-def delivery_missing(item):
+def delivery_changed(item,files):
     folder=meta(item['project'])/'releases'/item['id']/item['head']
-    return not (folder/'change.patch').exists() or not (folder/'notes.json').exists()
+    notes=folder/'notes.json'
+    patch=folder/'change.patch'
+    try:
+        return (any(p.resolve()!=p or not p.is_file() for p in (notes,patch)) or
+                digest(notes)!=files['notes'] or digest(patch)!=read(notes)['patch'])
+    except (OSError,ValueError,KeyError,TypeError):
+        return True
 
 
 def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
@@ -244,7 +254,7 @@ def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
                   t,item['attempt'],item['head'],db=db)
         require(last,'staleReview')
         state['recovery']=dict(merge=result,previousEvidence=last[0]['id'])
-        db.execute("UPDATE decisions SET status='SUPERSEDED' WHERE task=? AND target LIKE 'record-merge:%' AND status IN ('PENDING','DEFERRED')",(t,))
+        supersede_registration(db,item)
         audit(db,'portfolio','ade.recovery',item['project'],t,state)
     save(record,state)
     require(verify(item,delivery_guard=confirm_recovery)['result']=='PASS','staleReview')
@@ -330,11 +340,13 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
         for key,target,goal in [('primary',primary,tip),('managed',managed,result['commit'])]:
             actual=git(target.path,'rev-parse',target.ref)
             progress[key]=dict(ref=target.ref,before=target.old,actual=actual,target=goal)
-        if any(part['before']!=part['actual'] for part in progress.values()):
+            if actual==target.old and git(target.path,'diff','--cached','--name-only',actual,'--'):
+                progress[key]['indexPending']=True
+        if any(part['before']!=part['actual'] or part.get('indexPending') for part in progress.values()):
             with transaction() as db:
                 audit(db,'portfolio','ade.sync-partial',item['project'],t,
                       dict(positions=progress,merge=result,handoff=state['handoff'],checks=scope['checks'],
-                           deliveryMissing=delivery_missing(item)))
+                           deliveryMissing=delivery_changed(item,files)))
         raise
     if snapshot!=completed:
         save(record,clean(completed))
@@ -363,7 +375,7 @@ class Checkout:
         require(git(self.path,'rev-parse',self.ref)==expected==git(self.path,'rev-parse','HEAD'),'baselineChanged')
 
 
-def apply_tree(path,old,new,guard=None,receipt=None):
+def apply_tree(path,old,new,guard=None):
     # read-tree may silently replace ignored files. Indexed patches check
     # additions against the filesystem even when the path is ignored.
     with tempfile.TemporaryDirectory() as folder:
@@ -373,13 +385,7 @@ def apply_tree(path,old,new,guard=None,receipt=None):
             '--output='+str(patch),old,new,'--')
         if guard:
             guard()
-        if receipt is not None:
-            receipt.update(path=path,patch=str(patch),index=Path(git(path,'rev-parse','--path-format=absolute','--git-path','index')))
-        token=applied_index.set(receipt)
-        try:
-            git(path,'apply','--index','--binary','--whitespace=nowarn','--allow-empty',str(patch))
-        finally:
-            applied_index.reset(token)
+        git(path,'apply','--index','--binary','--whitespace=nowarn','--allow-empty',str(patch))
 
 
 def fast_forward(target,commit):
@@ -395,7 +401,6 @@ def fast_forward(target,commit):
     command,env=git_command(path,'update-ref','--no-deref','--stdin','-m','Software Factory fast-forward')
     with subprocess.Popen(command,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL,text=True) as proc:
-        receipt={}
         try:
             proc.stdin.write(f'start\nupdate {target.ref} {commit} {old}\n')
             if target.tracking and target.tracking[1]!=commit:
@@ -407,29 +412,18 @@ def fast_forward(target,commit):
             target.verify(old)
             require(clean_tree(path,True)==old,'baselineChanged')
             if old!=commit:
-                apply_tree(path,old,commit,target.guard,receipt)
+                apply_tree(path,old,commit,target.guard)
             target.verify(old)
             if target.guard:
-                target.guard(staged='written' in receipt)
+                target.guard(staged=old!=commit)
             target.verify(old)
             require(not git(path,'diff','--cached','--name-only',commit,'--') and
                     not git(path,'diff','--name-only'),'dirtyTree')
             output,_=proc.communicate('commit\n',timeout=30)
             require(proc.returncode==0 and output=='commit: ok\n','baselineChanged')
-        except Exception:
-            # Only the subprocess that successfully applied this exact patch
-            # can supply a receipt. A matching tree alone proves no ownership.
-            if 'written' in receipt and proc.poll() is None:
-                target.verify(old)
-                if (index_identity(receipt['index'])==receipt['written'] and
-                        git(path,'rev-parse',old+'^{tree}')!=git(path,'rev-parse',commit+'^{tree}') and
-                        not git(path,'diff','--cached','--name-only',commit,'--') and not git(path,'diff','--name-only')):
-                    def still_owned():
-                        target.verify(old)
-                        require(index_identity(receipt['index'])==receipt['written'],'dirtyTree')
-                    apply_tree(path,commit,old,still_owned)
-            raise
         finally:
+            # A prepared ref transaction cannot own the shared index or files.
+            # Abort only the refs. A reverse patch could undo another writer.
             if proc.poll() is None:
                 proc.stdin.close()  # EOF aborts the prepared transaction and releases Git locks.
     require(clean_tree(path,True)==commit,'dirtyTree')
@@ -750,7 +744,7 @@ def manage(op,params):
         if current==result['commit']:
             last=rows("SELECT details FROM audit_logs WHERE task=? AND action IN ('ade.sync','ade.sync-partial','ade.recovery') ORDER BY id DESC LIMIT 1",t)
             lost=last and json.loads(last[0]['details']).get('deliveryMissing')
-            if lost or delivery_missing(item) or (state.get('recovery') and report['result']!='PASS'):
+            if lost or (report['result']!='PASS' and (state.get('recovery') or delivery_changed(item,state))):
                 recover_delivery(item,state,record,main,tree,tip,proof,result,clone)
                 report=gates(t,merged=current)
         files=artifacts(item,report)

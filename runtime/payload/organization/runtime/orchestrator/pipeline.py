@@ -9,6 +9,7 @@ from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, d
                   git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
 from scheduler.queueing import (approved, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
+from decisions import supersede_registration
 from gates.driver import identity, verify_code
 
 from gates import web
@@ -108,6 +109,7 @@ def review(item):
         current=execution_guard(item,db)
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
+        supersede_registration(db,current)
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
         if current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
@@ -146,6 +148,7 @@ def verify(item,explore=False,*,delivery_guard=None):
         save(dest,clean(result))
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
+        supersede_registration(db,current)
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
         if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
@@ -192,17 +195,24 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         checks['8']='PASS'
         require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or (rebuild and item['status']=='MERGE_BLOCKED'),'禁止交付当前状态')
         if item['status']=='READY_FOR_HANDOFF' and not rebuild:
-            folder=meta(item['project'])/'releases'/t/item['head']
-            notes=read(folder/'notes.json')
-            require(notes['review']==r['path'] and notes['evidence']==ev['path'],'需重新生成当前交接清单')
-            require(notes['revision']==item['head'] and notes['base']==item['base'] and notes['rollback'],'交接记录版本不一致')
-            require(notes['patch']==digest(folder/'change.patch') and (folder/'change.patch').read_text()==git(location(item),'diff',item['base'],'HEAD')+chr(10),'交接补丁已变化')
+            check_delivery(item,r['path'],ev['path'])
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
         checks['9']='PASS'
         report['result']='PASS'
     except (ValueError,OSError,KeyError,TypeError) as exc:
         report['reason']=str(exc)
     return report
+
+
+def check_delivery(item,review,evidence):
+    folder=meta(item['project'])/'releases'/item['id']/item['head']
+    patch=folder/'change.patch'
+    notes=folder/'notes.json'
+    require(folder.resolve()==folder and all(p.resolve()==p and p.is_file() for p in (patch,notes)),'交接文件缺失或路径异常')
+    data=read(notes)
+    require(data['review']==review and data['evidence']==evidence,'需重新生成当前交接清单')
+    require(data['revision']==item['head'] and data['base']==item['base'] and data['rollback'],'交接记录版本不一致')
+    require(data['patch']==digest(patch) and patch.read_bytes()==(git(location(item),'diff',item['base'],'HEAD')+chr(10)).encode(),'交接补丁已变化')
 
 
 def handoff(t,*,recheck=False,delivery_guard=None):
@@ -220,6 +230,17 @@ def handoff(t,*,recheck=False,delivery_guard=None):
         require(folder.resolve()==folder,'projectPath')
         if delivery_guard:
             delivery_guard()
+            # Keep both original byte streams together, including malformed JSON
+            # and partial patches. A failed preservation step stops publication.
+            backup=folder/uid('recovery')
+            for name in ('change.patch','notes.json'):
+                path=folder/name
+                require(path.resolve()==path and not path.is_symlink(),'projectPath')
+                if path.exists():
+                    require(path.is_file(),'projectPath')
+                    backup.mkdir(mode=0o700,exist_ok=True)
+                    require(backup.resolve()==backup,'projectPath')
+                    path.rename(backup/name)
         save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
         save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
         require(gates(t,db=db)['result']=='PASS','交付版本变化')

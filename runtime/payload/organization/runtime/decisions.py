@@ -23,12 +23,27 @@ def protection(contract):
         return 'policy'
 
 
+def supersede_registration(db,item,keep=None,*,publish=True):
+    """Retire pending registration grants in the transaction changing their scope."""
+    target,summary=keep or ('','')
+    changed=db.execute("""UPDATE decisions SET status='SUPERSEDED'
+        WHERE project=? AND task=? AND operation='policy' AND target LIKE 'record-merge:%'
+        AND status IN ('PENDING','DEFERRED') AND (target!=? OR digest!=?)""",
+        (item['project'],item['id'],target,summary))
+    if changed.rowcount and publish:
+        db.after_commit.append(lambda:reconcile_pending(item['project'],item['id']))
+
+
 def reconcile_pending(p,t):
     # Serialize cache repair with decisions for this site. Quarantine only
     # recognizable legacy requests for this exact task, preserving their bytes.
     folder=ROOT/'decision-center/pending'
     require(folder.resolve()==folder,'projectPath')
     with transaction() as db:
+        if t:
+            item=task(t,db)
+            if item['project']==p and item['status']!='READY_FOR_HANDOFF':
+                supersede_registration(db,item,publish=False)
         records={row['id']:row for row in rows('SELECT id,status,details FROM decisions WHERE project IS ? AND task IS ?',p,t,db=db)}
         pending={did:json.loads(row['details']) for did,row in records.items() if row['status'] in ('PENDING','DEFERRED')}
         for path in folder.glob('D-*.json'):
@@ -114,19 +129,19 @@ def decide(did,action,minutes,conditions):
     with transaction() as db:
         current=one('SELECT * FROM decisions WHERE id=?',did,db=db)
         require(info==current,'状态已改变')
+        registration=info['target'].startswith('record-merge:')
+        if registration:
+            from orchestrator.closure import current_binding
+            item=task(info['task'],db)
+            require(item['status']=='READY_FOR_HANDOFF' and item['project']==info['project'] and
+                    info['operation']=='policy','staleReview')
+            _,target,summary=current_binding(item,db)
+            require((target,summary)==(info['target'],info['digest']),'staleReview')
         db.execute('UPDATE decisions SET status=?,approved_by=?,resolved=?,expires=?,conditions=? WHERE id=?',(state,'Human Owner',now,now+60*minutes,conditions,did))
         audit(db,'Human Owner','DECISION_RESULT',info['project'],info['task'],dict(id=did,state=state,conditions=conditions,terminal=terminal,scope_digest=info['digest']))
-        if state=='REJECTED' and info['task'] and info['target'].startswith('record-merge:'):
-            from orchestrator.closure import current_binding
+        if state=='REJECTED' and registration:
             from scheduler.queueing import fail
-            item=task(info['task'],db)
-            if item['status']=='READY_FOR_HANDOFF':
-                try:
-                    _,target,summary=current_binding(item,db)
-                except (OSError,ValueError):
-                    target,summary=None,None
-                if (target,summary)==(info['target'],info['digest']):
-                    fail(db,item['id'],'主人拒绝本次交接 '+did,actor='secretary')
+            fail(db,item['id'],'主人拒绝本次交接 '+did,actor='secretary')
         result=one('SELECT * FROM decisions WHERE id=?',did,db=db)
     reconcile_pending(info['project'],info['task'])
     save(ROOT/'decision-center/history'/f'{did}-{int(now)}.json',result)
