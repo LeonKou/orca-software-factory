@@ -86,6 +86,7 @@ const dictionary = {
  live:['LIVE','实时','ライブ','실시간'],
  catalogUpdates:['Catalog install · Orca manages updates in Settings → Plugins.','目录安装 · 在 Orca 设置 → 插件中管理自动更新。','カタログからインストール済み。Orca の設定 → プラグインで更新を管理します。','카탈로그 설치 · Orca 설정 → 플러그인에서 업데이트를 관리하세요.'],
  directUpdates:['Direct install · Use Update in Orca. Automatic updates require a catalog install.','直接安装 · 请在 Orca 中点更新。自动更新需要从目录安装。','直接インストール · Orca で更新してください。自動更新にはカタログからのインストールが必要です。','직접 설치 · Orca에서 업데이트하세요. 자동 업데이트는 카탈로그 설치가 필요합니다.'],
+ activeWork:['Upgrade waiting for active work. Use Maintenance to recover expired leases, then retry.','升级等待任务结束。可在维护中恢复过期租约并重试。','処理の完了待ちです。メンテナンスで期限切れリースを回収して再試行してください。','작업 완료를 기다리는 중입니다. 유지 관리에서 만료된 임대를 복구한 뒤 다시 시도하세요.'],
  offline:['Offline','未连接','オフライン','오프라인'],
  disconnected:['Disconnected · retrying','连接中断 · 正在重试','切断 · 再接続中','연결 끊김 · 재시도 중'],
  standalone:['Open Software Factory in Orca to connect.','请在 Orca 中打开软件工厂以连接。','Orca でソフトウェア工場を開いて接続してください。','Orca에서 소프트웨어 팩토리를 열어 연결하세요.'],
@@ -274,7 +275,7 @@ function renderState() {
   $('#live').textContent=translate(!bridge?'offline':state.readError?'disconnected':state.failure && state.managed?'blocked':board?'live':state.stage||'blocked')
   $('#live').classList.toggle('warn',!board||!!state.readError||!!state.failure)
   for(const key of ['project','task']) document.querySelector('[data-open="'+key+'"]').disabled=readOnly || !board
-  document.querySelector('[data-open="maintenance"]').disabled=readOnly && !(state.managed && bridge && state.failure==='version')
+  document.querySelector('[data-open="maintenance"]').disabled=readOnly && !(state.managed && bridge && ['version','activeWork'].includes(state.failure))
   if($('#pending'))refreshJobs()
   if($('#verified') && board)$('#verified').textContent=(board?.verified||[]).length+'/'+board.roles.length+' · '+(board?.verified||[]).join(', ')
   document.querySelector('[data-open="agents"]').disabled=readOnly || !board
@@ -676,6 +677,10 @@ function agentPanel(){
 }
 function maintenancePanel(){
   const health=block('maintenance')
+  if(state.failure==='activeWork'){
+    health.append(element('p',translate('activeWork')),button('recover',()=>act('recover'),'primary'))
+    return
+  }
   row(health,...['org-doctor','recover','stop','resume','dashboard'].map(key=>button(key,()=>act(key))))
   const versions=block('backup')
   versions.append(element('p',translate('backupHelp')))

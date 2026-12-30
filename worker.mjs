@@ -156,19 +156,20 @@ export default function activate(orca) {
   function start(request) {
     requireValue(!current,'busy')
     const {action}=request
+    const restart=['rollback','upgrade'].includes(action) || (action==='recover' && failure==='activeWork')
     current={action,started:Date.now()}
     if(!request.afterChange)last=null
     const operation=action==='install'?bootstrap():engine(layout.base,request,next=>{if(current) current.phase=next})
     operation.then(result=>{
       if (action==='installTools')health={...health,tools:result.count,limitation:''}
-      if (['rollback','upgrade'].includes(action)) {
+      if (restart) {
         health=null
         publish('checking')
       }
       if(action!=='install' || !last)last={action,ok:true,result:JSON.stringify(result).slice(0,14000)}
     }).catch(error=>{last={action,ok:false,error:error.message}}).finally(()=>{
       current=null
-      if (!closing && stage==='checking' && ['rollback','upgrade'].includes(action)) start({action:'install',afterChange:true})
+      if (!closing && stage==='checking' && restart) start({action:'install',afterChange:true})
     })
     return {started:true}
   }
@@ -228,7 +229,8 @@ export default function activate(orca) {
     }
     requireValue(layout.supported && !!layout.base,'platform')
     requireValue(await selected()===managed,'readOnly')
-    const recovery=failure==='version' && ['stop','upgrade','rollback','backup'].includes(data.action)
+    const recovery=(failure==='version' && ['stop','upgrade','rollback','backup'].includes(data.action)) ||
+      (failure==='activeWork' && data.action==='recover')
     requireValue(stage==='installed' || recovery,failure || 'busy')
     if (data.action==='decision') {
       requireValue(!current,'busy')

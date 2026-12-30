@@ -15,8 +15,8 @@ from pathlib import Path
 
 os.umask(0o077)
 MANIFEST = 'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725'
-INDEX = '729282075d2464865ebe3d34fada0f2a10676b9aa2d33990bf7a68179baf73d1'
-DEPLOY = 'c0a8a63a6d5f3e519136cdf006de5410fd78af08ae87095cbde252b8629b4958'
+INDEX = '6beadb57f4a952ff240b78679a8e1ec233cdb6451c9fa362cae59d6bee13d03d'
+DEPLOY = 'e8d2b20f11b91c6eb0e55926b4a1f15845343b324926f0af0ef38bb0e3730574'
 PUBLIC_PREVIOUS = {'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 PREVIOUS = PUBLIC_PREVIOUS | {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
             '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'}
@@ -141,7 +141,12 @@ def setup():
             hold=plain(SITE/'rollback.json')
             check(revision in PUBLIC_PREVIOUS and not (hold.exists() and document(hold).get('target')==MANIFEST),'version')
             status('upgrade')
-            deploy('update',SITE)
+            try:
+                deploy('update',SITE)
+            except ValueError as error:
+                if str(error)=='BLOCKED activeWork':
+                    raise ValueError('activeWork') from None
+                raise
     deploy('init',SITE)
     status('verifying')
     verify_live(LIVE)
@@ -415,8 +420,6 @@ def operate(root):
             path=Path(tmp)/'contract.json'
             atomic(path,contract)
             return cli(root,'enqueue',path)
-    if action=='recover':
-        return deploy('recover',SITE)
     if action in ('resume','org-doctor','dashboard'):
         return cli(root,action)
     if action=='resumeTask':
@@ -481,6 +484,12 @@ def main():
             raise ValueError('busy')
     if ACTION=='install':
         return setup()
+    if ACTION=='recover':
+        check(root==LIVE,'readOnly')
+        check(verify_live(root,True) in PUBLIC_PREVIOUS | {MANIFEST},'version')
+        recovery=deploy('recover',SITE)
+        cli(root,'dashboard')
+        return recovery
     if ACTION=='stop':
         verify_live(LIVE,True)
         stopped=cli(LIVE,'stop')

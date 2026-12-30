@@ -105,7 +105,7 @@ def validate_database(root,quiescent=True,allow_running=False):
             if not allow_running:
                 need(db.execute('SELECT stopped FROM organizations').fetchall()==[(1,)],'先执行 live/ai-org stop')
             for table in ['task_locks',"agent_instances WHERE state='RUNNING'","shifts WHERE status='RUNNING'"]:
-                need(not db.execute('SELECT 1 FROM '+table).fetchone(),'存在活动租约或调用')
+                need(not db.execute('SELECT 1 FROM '+table).fetchone(),'activeWork')
         need(db.execute('SELECT count(*) FROM agents').fetchone()==(12,),'角色数错误')
 
 
@@ -335,7 +335,9 @@ def main():
             cold_check(live)
             return dict(report,health='PASS')
         if action=='recover':
-            check_files(live,entries)
+            prior=live/'data/release.json'
+            need(digest(prior) in AUTO_FROM or read(prior)==entries,'version')
+            check_files(live,read(prior))
             validate_database(live,False)
             code="import sys;sys.path.insert(0,sys.argv[1]);from scheduler.queueing import recover;import json;print(json.dumps(recover()))"
             recovered=json.loads(execute('/usr/bin/python3','-I','-B','-c',code,live/'organization/runtime'))
