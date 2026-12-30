@@ -170,8 +170,6 @@ def gates(t,merged=None,db=None):
         else:
             checks_needed.update(['compile','static','whitespace'])
         require(checks_needed<=set(data['assertions']) and data['actions'],'关键断言缺失')
-        if c['verification_profile']=='factory-cli':
-            require({'replace_failure','output_failure_retry','legal_duplicate'}<=set(data['assertions']),'缺少输出失败及合法重复创建回归')
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
         checks['8']='PASS'

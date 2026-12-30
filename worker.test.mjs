@@ -27,6 +27,9 @@ test('requires confirmation and persists only a supported locale', async () => {
     assert.equal(await worker.request('factory.preference',{}),'ko')
     await assert.rejects(worker.request('factory.language',{language:'bogus'}))
     await assert.rejects(worker.request('factory.action',{action:'install'}))
+    for (const action of ['example','exercise','resetLab']) {
+      await assert.rejects(worker.request('factory.action',{action,confirmed:true}), /unknown/)
+    }
     await assert.rejects(worker.request('factory.action',{action:'dispatch',confirmed:true,task:'BAD'}))
   } finally {
     await worker.deactivate()
@@ -50,7 +53,12 @@ test('initializes from shipped files in an empty data directory without fetching
     const first=invoke('install')
     assert.equal(first.health,'PASS')
     assert.deepEqual([first.roles,first.changed,first.commands,first.workflows,first.tools],[12,12,59,15,0])
-    assert.deepEqual(invoke('board').tasks,[])
+    const empty = invoke('board')
+    assert.deepEqual(empty.tasks,[])
+    assert.deepEqual(empty.projects,[])
+    assert.deepEqual(empty.events,[])
+    assert.equal(empty.registered,0)
+    assert.equal(empty.backend,null)
     assert.equal(invoke('install').changed,0)
     assert.equal(invoke('board').registered,0)
   } finally {
@@ -60,7 +68,7 @@ test('initializes from shipped files in an empty data directory without fetching
 
 test('reports a missing snapshot with no filesystem setting', async () => {
   const worker = await mountWorker(main, { host: mockHost({ settings:{factoryRoot:''} }) })
-  assert.deepEqual(await worker.request('factory.read', {}), { sample:true })
+  assert.deepEqual(await worker.request('factory.read', {}), { disconnected:true })
   await worker.deactivate()
 })
 

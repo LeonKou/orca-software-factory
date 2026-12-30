@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory · 软件工厂",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Built-in Linux factory, 12 bot skills, live task board and gated delivery. 软件工厂 · 内置运行时、十二角色、实时看板与交付门禁。",
   "repository": "https://github.com/LeonKou/orca-software-factory",
   "license": "MIT",
@@ -62,15 +62,14 @@
   },
   "icon": "images/icon.png",
   "cover": {
-    "path": "images/watch-demo.png",
-    "alt": "Software Factory HUD · 扫码看 17 秒实录，或打开 Read the README 查看完整视频。Scan the code or open the README to watch."
+    "path": "images/board.png",
+    "alt": "Task board after initialization · 工厂初始化后的任务看板"
   },
   "screenshots": [
     {
-      "path": "images/demo.png",
-      "alt": "Simulated parallel updates in the dashboard · 并发光标演示",
-      "caption": "Watch the 17-second demo via Read the README · 点击 Read the README 查看完整演示"
+      "path": "images/snapshot.png",
+      "alt": "Factory health and role verification · 组织状态与角色核验"
     }
   ],
-  "homepage": "https://leonkou.github.io/orca-software-factory/"
+  "homepage": "https://github.com/LeonKou/orca-software-factory#readme"
 }

@@ -78,8 +78,6 @@ def validate(c):
     require(isinstance(c.get('dependencies',[]),list),'无效依赖')
     if c['verification_profile']==web.PROFILE:
         web.validate_map(c)
-    elif c['verification_profile']=='factory-cli':
-        require(c['allowed_paths']==['factory.py'] and c['project_id']=='factory-demo','示例配置仅适用 Factory Demo')
     else:
         require(len(c['allowed_paths'])==1 and c['allowed_paths'][0].endswith('.py'),'当前驱动仅支持 Python 单文件 CLI')
         cases=c.get('cases',[])
@@ -112,14 +110,14 @@ def enqueue(c):
         for dep in c.get('dependencies',[]):
             require(dep!=t and task(dep,db)['project']==p,'依赖无效或越界')
             db.execute('INSERT INTO task_dependencies VALUES(?,?)',(t,dep))
-        transition(db,t,'DISCOVERY','commander','核实 Git 根和基线')
-        transition(db,t,'PLANNING','architect','冻结范围、验收及预算')
+        transition(db,t,'DISCOVERY','scheduler','核实 Git 根和基线')
+        transition(db,t,'PLANNING','scheduler','冻结范围、验收及预算')
         op=protection(c)
         if op:
             did=request(db,p,t,op,t,digest([base,c]),c['goal'])
-            result=transition(db,t,'AWAITING_APPROVAL','secretary',did)
+            result=transition(db,t,'AWAITING_APPROVAL','scheduler',did)
         else:
-            result=transition(db,t,'READY','commander','本地监督执行 L1')
+            result=transition(db,t,'READY','scheduler','本地监督执行 L1')
         save(meta(p)/'tasks'/(t+'.json'),c)
         if c['verification_profile']==web.PROFILE:
             from discovery import feature_map

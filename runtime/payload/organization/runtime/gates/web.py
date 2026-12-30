@@ -122,7 +122,7 @@ def verify_ui(path,c,folder):
             font=TOOLS/'fonts/NotoSansSC.otf'
             conf=Path(tmp)/'fonts.conf'
             conf.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>')
-            cmd+=['--ro-bind',str(font),'/fonts/lantern.otf','--ro-bind',str(conf),'/fonts.conf','--setenv','FONTCONFIG_FILE','/fonts.conf']
+            cmd+=['--ro-bind',str(font),'/fonts/regular.otf','--ro-bind',str(conf),'/fonts.conf','--setenv','FONTCONFIG_FILE','/fonts.conf']
             proc=subprocess.run(cmd+['--','/usr/bin/node','/driver.cjs'],capture_output=True,text=True,timeout=100)
             require(proc.returncode==0,proc.stderr[:600] or '浏览器异常退出')
         report.update(read(folder/'run.json'))

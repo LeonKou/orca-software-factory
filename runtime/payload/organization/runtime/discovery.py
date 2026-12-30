@@ -1,6 +1,6 @@
 """Discover shared runtime support independently of the selected workspace."""
 from pathlib import Path
-from core import ROOT, digest, read, meta, rows, encode, save
+from core import digest, read, meta, rows, encode, save
 from gates import web, exploration
 
 
@@ -20,7 +20,7 @@ def available(info):
         result['recorder']=bool(list(web.BROWSERS.glob('ffmpeg-*/ffmpeg-linux')))
         result['decoder']=web.DECODER.is_file()
         result['bombadil']='NOT_APPLICABLE'
-        if root==ROOT/'examples'/p and read(meta(p)/'project.yaml')['description']=='隔离示例':
+        if exploration.owned(p):
             result['bombadil']='0.9.0' if exploration.BINARY.is_file() and digest(exploration.BINARY)==exploration.PIN else 'MISSING'
     return result
 
@@ -28,7 +28,7 @@ def available(info):
 def feature_map(c):
     folder=meta(c['project_id'])/'verification'
     t=c['id']
-    lines=['# '+c['title'],'','隔离新会话，合成数据。按下列顺序执行，末项后销毁临时档案。','']
+    lines=['# '+c['title'],'','按本任务合同在隔离会话内执行。按下列顺序执行，末项后销毁临时档案。','']
     for case in c['behaviors']:
         key=case['id']
         relative='features/'+t+'/'+key+'.md'

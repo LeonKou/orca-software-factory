@@ -14,10 +14,11 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'
-INDEX = '70d1bfef011f333663dbb615594f1a2034f5617ffda805e8b8c95b7a01a84699'
-DEPLOY = 'b032e95c7909c19bfd34ad0bebe4cbc75f8c37bd7dda298ed6ebd8465f431cfc'
-PREVIOUS = {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
+MANIFEST = 'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725'
+INDEX = 'd51a9c508503c20f5e9a54f3f1bf8440cd2096f8853f80169c0f8d84068127d7'
+DEPLOY = 'a4b3af3a82dac21741893b56aefae9d3f73ef38e7cd3ebc37d5c1e7986a43564'
+PUBLIC_PREVIOUS = {'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
+PREVIOUS = PUBLIC_PREVIOUS | {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
             '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'}
 BASE = Path(sys.argv[1])
 KIT = Path(__file__).resolve().parent/'runtime'
@@ -135,7 +136,12 @@ def setup():
     validate_kit(KIT)
     status('installing')
     if LIVE.exists():
-        verify_live(LIVE)
+        revision=verify_live(LIVE,True)
+        if revision!=MANIFEST:
+            hold=plain(SITE/'rollback.json')
+            check(revision in PUBLIC_PREVIOUS and not (hold.exists() and document(hold).get('target')==MANIFEST),'version')
+            status('upgrade')
+            deploy('update',SITE)
     deploy('init',SITE)
     status('verifying')
     verify_live(LIVE)
@@ -169,7 +175,7 @@ def database(root):
     path=plain(root/'data/org.db')
     check(path.is_file(),'site')
     with contextlib.ExitStack() as stack:
-        if root not in (LIVE, BASE/'rehearsal/live'):
+        if root!=LIVE:
             # SQLite may write a WAL index even for mode=ro. Open a stable private copy.
             scratch=Path(stack.enter_context(tempfile.TemporaryDirectory(dir=BASE)))
             wal=plain(path.with_name('org.db-wal'))
@@ -202,7 +208,9 @@ def board(root, cursor):
         seen = cursor.get('id',-1) if cursor.get('epoch') == epoch else -1
         baseline = not isinstance(seen,int) or seen < 0 or seen > last
         events = [] if baseline else query(db,"""SELECT e.id,e.task,t.project,e.actor,e.at,e.previous,e.status,e.version,e.attempt,
-            (SELECT id FROM agent_instances i WHERE i.task=e.task AND i.role=e.actor AND i.started<=e.at ORDER BY started DESC LIMIT 1) instance
+            (SELECT id FROM agent_instances i WHERE i.task=e.task AND i.role=e.actor AND i.project=t.project AND i.started<=e.at
+              AND i.started>=coalesce((SELECT max(t0.at) FROM task_events t0 WHERE t0.task=e.task AND t0.id<e.id),t.created)
+              AND i.state='DONE' AND i.ended<=e.at ORDER BY i.ended DESC LIMIT 1) instance
             FROM task_events e JOIN tasks t ON e.task=t.id WHERE e.id>? ORDER BY e.id LIMIT 150""",seen)
         recent = query(db,"""SELECT e.id,e.task,t.project,e.actor,e.at,e.previous,e.status,e.version
             FROM task_events e JOIN tasks t ON e.task=t.id ORDER BY e.id DESC LIMIT 10""") if baseline else []
@@ -215,6 +223,7 @@ def board(root, cursor):
         quality = query(db,"SELECT count(*) total,coalesce(sum(result='PASS'),0) passed FROM evidence")[0]
     backend = root/'data/platform.json'
     mode = document(backend).get('platform') if backend.exists() else None
+    check(mode in (None,'orca','ade'),'binding')
     ledger = document(root/'reports/organization/native.json')
     pending=[]
     for ready in (root/'data/native-jobs').glob('job-*/ready'):
@@ -230,7 +239,7 @@ def board(root, cursor):
             check(code in routes.values() and re.fullmatch('WF-[0-9]{2}',code),'integrity')
             flow['step']=document(root/'organization/workflows'/(code+'.json'))['steps'][flow['stage']]
     verified=[]
-    if root==LIVE and mode=='orca':
+    if mode=='orca':
         proof=KIT/'payload/organization/runtime/native_evidence.py'
         check(sha(KIT/'manifest.json')==MANIFEST and sha(proof)==document(KIT/'manifest.json')['organization/runtime/native_evidence.py'],'integrity')
         sys.path.insert(0,str(proof.parent))
@@ -238,7 +247,7 @@ def board(root, cursor):
         verified=sorted(set(ledger)-set(summary(ledger)['pending']))
     return dict(routes=routes,flows=flows,verified=verified,recent=recent,pending=pending,epoch=epoch,id=position,more=position<last,baseline=baseline,events=events,projects=projects,tasks=tasks,
                 decisions=decisions,leases=leases,stopped=bool(org['stopped']),roles=[r['id'] for r in roles],active=active,
-                registered=sum(bool(v.get('registered')) for v in ledger.values()),quality=quality,backend=mode)
+                registered=sum(len(ledger.get(r['id'],{}).get('registered',[]))==1 for r in roles),quality=quality,backend=mode)
 
 
 def details(root, task):
@@ -252,7 +261,7 @@ def details(root, task):
 
 
 def clone_project(root, project, source):
-    check(re.fullmatch('[a-z][a-z0-9-]{1,48}',project) and project not in ('registry','templates','tide-demo'),'projectPath')
+    check(re.fullmatch('[a-z][a-z0-9-]{1,48}',project) and project not in ('registry','templates'),'projectPath')
     origin=plain(Path(source))
     check(origin.is_dir() and (origin/'.git').is_dir() and BASE not in origin.parents, 'projectPath')
     dest=plain(root/'examples'/project)
@@ -393,24 +402,6 @@ def operate(root):
         check(re.fullmatch('WF-[a-f0-9]{16}',REQUEST['job']),'jobId')
         check(0<len(REQUEST['path'].strip())<=1000,'contract')
         return cli(root,action,REQUEST['job'],REQUEST['path'])
-    if action=='example':
-        project='tide-demo'
-        config=plain(root/'examples/tide-demo/.git/config')
-        check(not config.exists() or '[factory]' not in config.read_text(),'projectPath')
-        item=cli(root,'project-new',project)
-        repo=plain(root/'examples'/project)
-        check(item['root']==str(repo),'projectPath')
-        source=root/'fixtures/tide-demo/index.html'
-        dest=plain(repo/'index.html')
-        if not dest.exists():
-            check(not any(x.name!='.git' for x in repo.iterdir()),'projectPath')
-            shutil.copyfile(source,dest)
-        check(sha(source)==sha(dest),'projectPath')
-        git=['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','commit.gpgSign=false','-c','user.name=Software Factory','-c','user.email=local@factory.invalid','-C',repo]
-        if run(*git,'status','--porcelain',text=True):
-            run(*git,'add','--','index.html',text=True)
-            run(*git,'commit','-qm','Isolated example','--','index.html',text=True)
-        return cli(root,'enqueue',root/'fixtures/tide-demo/contract.json')
     if action=='import':
         return clone_project(root,REQUEST['project'],REQUEST['path'])
     if action=='enqueue':
@@ -484,23 +475,6 @@ def main():
             raise ValueError('busy')
     if ACTION=='install':
         return setup()
-    if ACTION=='exercise':
-        validate_kit(KIT)
-        prerequisites(True)
-        lab=plain(BASE/'rehearsal')
-        if lab.exists():
-            check((lab/'.lab').is_file() and (lab/'live/reports/organization/portable-test.json').is_file(),'labIncomplete')
-            return helper('review',lab)
-        deploy('init',lab)
-        deploy('stage-skills',lab)
-        status('rehearsal')
-        helper('exercise',lab,text=True,timeout=600)
-        return helper('review',lab)
-    if ACTION=='resetLab':
-        lab=plain(BASE/'rehearsal')
-        check((lab/'.factory-site').read_text()=='factory-portable-v1','site')
-        shutil.rmtree(lab)
-        return {'reset':True}
     if ACTION=='stop':
         verify_live(LIVE,True)
         stopped=cli(LIVE,'stop')
@@ -512,8 +486,12 @@ def main():
         validate_kit(KIT)
         name=REQUEST['name']
         check(re.fullmatch('[a-zA-Z0-9_-]{1,64}',name),'snapshotName')
+        hold=plain(SITE/'rollback.json')
+        if ACTION=='rollback':
+            atomic(hold,{'target':MANIFEST})
         result=deploy(ACTION,SITE,name)
         if ACTION=='upgrade':
+            hold.unlink(missing_ok=True)
             deploy('stage-skills',SITE)
         verify_live(root,True)
         cli(root,'dashboard')

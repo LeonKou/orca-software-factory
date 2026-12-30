@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 KIT=Path(__file__).resolve().parent
 PAYLOAD=KIT/'payload'
 MARK='factory-portable-v1'
+AUTO_FROM={'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 os.umask(0o077)
 
 
@@ -83,14 +84,15 @@ def probe(root):
     return dict(host=found,package=read(root/'dependencies.lock.json')['release'])
 
 
-def validate_database(root,quiescent=True):
+def validate_database(root,quiescent=True,allow_running=False):
     dbpath=root/'data/org.db'
     need(dbpath.is_file(),'无数据库')
     with sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True) as db:
         need(db.execute('PRAGMA integrity_check').fetchall()==[('ok',)] and not db.execute('PRAGMA foreign_key_check').fetchall(),'数据库完整性失败')
         if quiescent:
-            need(db.execute('SELECT stopped FROM organizations').fetchall()==[(1,)],'先执行 live/ai-org stop')
-            for table in ['task_locks',"agent_instances WHERE state='RUNNING'"]:
+            if not allow_running:
+                need(db.execute('SELECT stopped FROM organizations').fetchall()==[(1,)],'先执行 live/ai-org stop')
+            for table in ['task_locks',"agent_instances WHERE state='RUNNING'","shifts WHERE status='RUNNING'"]:
                 need(not db.execute('SELECT 1 FROM '+table).fetchone(),'存在活动租约或调用')
         need(db.execute('SELECT count(*) FROM agents').fetchone()==(12,),'角色数错误')
 
@@ -129,8 +131,8 @@ def snapshot(site,live,name):
     return dest
 
 
-def backup(site,live,name):
-    validate_database(live)
+def backup(site,live,name,automatic=False):
+    validate_database(live,allow_running=automatic)
     dest=snapshot(site,live,name)
     dest.parent.mkdir(exist_ok=True)
     if dest.exists():
@@ -213,9 +215,51 @@ def stage_skills(site,live):
     return dict(scope='staging only',roles=len(roles),changed=applied)
 
 
+def archive_starter(stage,live,old):
+    # Match the exact prior bundled contract and its original Git file. Its full history
+    # remains in the pre-update snapshot. Retain any project with additional user work.
+    previous='060ce02a0bc02b56fd01e84c977fce295310635d23244fd296365a2c37b936be'
+    with sqlite3.connect(stage/'data/org.db') as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        for task,project,contract in db.execute('SELECT id,project,contract FROM tasks WHERE attempt=0 AND status="READY"'):
+            if hashlib.sha256(contract.encode()).hexdigest()!=previous:
+                continue
+            repo=live/'examples'/project
+            if db.execute('SELECT root FROM projects WHERE id=?',(project,)).fetchone()!=(str(repo),):
+                continue
+            if not (repo/'index.html').is_file() or digest(repo/'index.html')!=old.get(f'fixtures/{project}/index.html'):
+                continue
+            if db.execute('SELECT 1 FROM tasks WHERE project=? AND id!=?',(project,task)).fetchone():
+                continue
+            if db.execute('SELECT 1 FROM task_dependencies WHERE requires=?',(task,)).fetchone():
+                continue
+            if any(db.execute('SELECT 1 FROM '+table+' WHERE project=?',(project,)).fetchone()
+                   for table in ('knowledge_entries','adoptions','flows','decisions','artifacts','agent_instances')):
+                continue
+            if db.execute('SELECT 1 FROM task_attempts WHERE task=?',(task,)).fetchone():
+                continue
+            if execute('/usr/bin/git','-c','core.fsmonitor=false','-C',repo,'status','--porcelain','--ignored'):
+                continue
+            if execute('/usr/bin/git','-C',repo,'rev-list','--count','--all')!='2':
+                continue
+            if execute('/usr/bin/git','-C',repo,'ls-files')!='index.html':
+                continue
+            db.execute('DELETE FROM messages WHERE task=?',(task,))
+            db.execute('DELETE FROM task_events WHERE task=?',(task,))
+            db.execute('DELETE FROM tasks WHERE id=?',(task,))
+            db.execute('DELETE FROM projects WHERE id=?',(project,))
+            db.execute('UPDATE organizations SET current_project=NULL WHERE current_project=?',(project,))
+            # Keep files with potential local edits recoverable, outside active project paths.
+            archive=stage/'data/archived-projects'/project
+            archive.mkdir(parents=True)
+            (stage/'examples'/project).rename(archive/'repository')
+            (stage/'projects'/project).rename(archive/'metadata')
+            (stage/'projects/registry'/(project+'.json')).rename(archive/'registration.json')
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['probe','init','doctor','backup','upgrade','restore','rollback','recover','stage-skills'])
+    parser.add_argument('action',choices=['probe','init','doctor','backup','upgrade','update','restore','rollback','recover','stage-skills'])
     parser.add_argument('site',type=Path,nargs='?')
     parser.add_argument('name',nargs='?')
     args=parser.parse_args()
@@ -277,10 +321,13 @@ def main():
                 shutil.copytree(snap/'tree',stage)
                 check_files(stage,read(stage/'data/release.json'))
                 probe(stage)
-                validate_database(stage)
+                validate_database(stage,allow_running=True)
+                with sqlite3.connect(stage/'data/org.db') as db:
+                    db.execute('UPDATE organizations SET stopped=1')
             else:
-                if action=='upgrade':
-                    validate_database(live)
+                if action in ('upgrade','update'):
+                    automatic=action=='update'
+                    validate_database(live,allow_running=automatic)
                     old=read(live/'data/release.json')
                     check_files(live,old)
                     if old==entries:
@@ -289,14 +336,19 @@ def main():
                     need(read(live/'dependencies.lock.json')['schema']==1,'缺少跨结构迁移器')
                     for key in ['organization/config/permissions.yaml','organization/config/autonomy.yaml','organization/config/budgets.yaml','organization/runtime/storage/schema.sql']:
                         need(old[key]==entries[key],'保护配置或结构变化，需专门迁移 '+key)
-                    backup(site,live,args.name)
+                    if automatic:
+                        need(digest(live/'data/release.json') in AUTO_FROM,'version')
+                        args.name='auto-'+uuid.uuid4().hex
+                    backup(site,live,args.name,automatic)
                     shutil.copytree(live,stage)
+                    if digest(live/'data/release.json') in AUTO_FROM:
+                        archive_starter(stage,live,old)
                     for name in old.keys()-entries.keys():
                         (stage/name).unlink()
                     for name in entries.keys()-old.keys():
                         need(not (stage/name).exists(),'新代码与站点数据冲突 '+name)
                 shutil.copytree(PAYLOAD,stage,dirs_exist_ok=True)
-                for script in ('ai-org','platform','tests/fixture.py'):
+                for script in ('ai-org','platform'):
                     (stage/script).chmod(0o700)
                 execute('/usr/bin/python3','-I','-B','-c',"import sys;sys.path.insert(0,sys.argv[1]);from foundation import initialize;initialize()",stage/'scripts')
                 write(stage/'data/release.json',entries)
@@ -304,7 +356,7 @@ def main():
                 check_files(stage,entries)
                 validate_database(stage,False)
             activate(site,live,stage)
-        return dict(action=action,release=read(live/'dependencies.lock.json')['release'],live=str(live))
+        return dict(action=action,release=read(live/'dependencies.lock.json')['release'],live=str(live),snapshot=args.name)
 
 
 if __name__=='__main__':

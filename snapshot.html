@@ -56,8 +56,6 @@ button { justify-content:center;gap:9px;color:var(--cyan);background:#00f0ff0a;b
 button:hover,button:focus-visible { box-shadow:0 0 18px #00f0ff25,inset 0 0 18px #00f0ff16;background:#00f0ff18 }
 :focus-visible { outline:2px solid var(--cyan);outline-offset:2px }
 #refresh { padding:0;width:38px;border-color:var(--edge);color:#bad2de;background:#101c2b }
-#demo { background:linear-gradient(115deg,#00f0ff20,#0a2732);box-shadow:inset 0 0 15px #00f0ff09,0 0 10px #00f0ff0c }
-#demo[aria-pressed=true] { color:var(--gold);border-color:var(--gold);background:#ffb80015 }
 [data-icon] { width:18px;height:18px;display:inline-flex;flex:none }
 [data-icon] canvas { width:100%;height:100% }
 nav { gap:clamp(20px,2.6vw,44px);position:sticky;top:0;z-index:9;padding:0 3px;background:#070f1bef;backdrop-filter:blur(16px);white-space:nowrap;overflow-x:auto;scrollbar-width:none;border-block:1px solid var(--edge) }
@@ -244,108 +242,14 @@ dialog button { margin-left:auto }
     <div><div class="eyebrow">SOFTWARE FACTORY <i>//</i> TACTICAL HUD</div><h1>研发组织 <em>·</em> 本地控制台</h1></div>
   </div>
   <div class="tools">
-    <div class="source"><span class="state" id="mode">样例数据</span><time id="stamp">2026-06-18 10:30:00</time><small>上海时间</small></div>
+    <div class="source"><span class="state" id="mode">—</span><time id="stamp">—</time><small>上海时间</small></div>
     <select id="locale" aria-label="Language / 语言 / 言語 / 언어"><option value="en">English</option><option value="zh">简体中文</option><option value="ja">日本語</option><option value="ko">한국어</option></select>
     <button id="refresh" title="重新读取快照" aria-label="重新读取快照"><i data-icon="refresh"></i></button>
-    <button id="demo" aria-pressed="false"><i data-icon="play"></i><span>启动演示</span></button>
   </div>
 </header>
 <nav aria-label="控制台导航"><a href="#s0">概览</a><a href="#s1">项目</a><a href="#s2">任务看板</a><a href="#s3">角色与实例</a><a href="#s4">决策中心</a><a href="#s5">验证证据</a><a href="#s6">知识库</a><a href="#s7">组织进化</a><a href="#s8">报告</a><a href="#s9">运行设置</a><i id="track"></i></nav>
 <div id="notice" role="alert" hidden></div>
-<main hidden data-snapshot="2026-06-18 10:30:00"><section id="s0"><h2>概览</h2><div class="stats"><article data-key="metric-0"><span>项目</span><strong>4</strong></article><article data-key="metric-1"><span>原生问答</span><strong>10/12</strong></article><article data-key="metric-2"><span>运行租约</span><strong>3</strong></article><article data-key="metric-3"><span>待交接</span><strong>7</strong></article><article data-key="metric-4"><span>待决策</span><strong>2</strong></article></div><div class="folds"><details class="fold" data-key="quality"><summary><b>经营与质量指标</b><span class="preview">首次验收 87.5%</span></summary><pre>{
-  "首次验收通过率": 0.875,
-  "本地待交接": 7,
-  "样本说明": "Synthetic sample · 示例数据"
-}</pre></details><details class="fold" data-key="organization"><summary><b>组织状态</b><span class="preview"><span class="state">ACTIVE</span></span></summary><pre>{
-  "id": "sample-studio",
-  "stopped": false
-}</pre></details></div></section><section id="s1"><h2>项目</h2><div class="projects"><details class="project" data-key="p-atlas-tools"><summary><b>Atlas Tools<small>atlas-tools</small></b><span class="tech">Python / CLI</span><span class="progress">2/3</span><time>06-18 10:24</time><span class="state">ACTIVE</span></summary><pre>{
-  "project_id": "atlas-tools",
-  "name": "Atlas Tools",
-  "status": "ACTIVE",
-  "stack": "Python / CLI"
-}</pre></details><details class="project" data-key="p-orbit-lab"><summary><b>Orbit Lab<small>orbit-lab</small></b><span class="tech">Node / JS</span><span class="progress">3/4</span><time>06-18 10:17</time><span class="state">ACTIVE</span></summary><pre>{
-  "project_id": "orbit-lab",
-  "name": "Orbit Lab",
-  "status": "ACTIVE",
-  "stack": "Node / JS"
-}</pre></details><details class="project" data-key="p-daybreak"><summary><b>晨光 · 日程<small>daybreak</small></b><span class="tech">HTML / CSS</span><span class="progress">1/3</span><time>06-18 09:54</time><span class="state">SYNCING</span></summary><pre>{
-  "project_id": "daybreak",
-  "name": "晨光 · 日程",
-  "status": "SYNCING",
-  "stack": "HTML / CSS"
-}</pre></details><details class="project" data-key="p-grove-notes"><summary><b>林间 · 笔记<small>grove-notes</small></b><span class="tech">Web / JS</span><span class="progress">1/2</span><time>06-18 09:43</time><span class="state">ACTIVE</span></summary><pre>{
-  "project_id": "grove-notes",
-  "name": "林间 · 笔记",
-  "status": "ACTIVE",
-  "stack": "Web / JS"
-}</pre></details></div><code>./ai-org dashboard</code></section><section id="s2"><h2>任务看板</h2><div class="lanes"><article>待规划 · 0</article><article>开发中 · 2<details><summary>AT-03</summary><pre>{
-  &quot;task&quot;: &quot;AT-03&quot;,
-  &quot;phase&quot;: &quot;开发中&quot;
-}</pre></details><details><summary>OR-04</summary><pre>{
-  &quot;task&quot;: &quot;OR-04&quot;,
-  &quot;phase&quot;: &quot;开发中&quot;
-}</pre></details></article><article>验证中 · 1<details><summary>GR-02</summary><pre>{
-  &quot;task&quot;: &quot;GR-02&quot;,
-  &quot;phase&quot;: &quot;验证中&quot;
-}</pre></details></article><article>等待审批 · 2<details><summary>DB-02</summary><pre>{
-  &quot;task&quot;: &quot;DB-02&quot;,
-  &quot;phase&quot;: &quot;等待审批&quot;
-}</pre></details><details><summary>DB-03</summary><pre>{
-  &quot;task&quot;: &quot;DB-03&quot;,
-  &quot;phase&quot;: &quot;等待审批&quot;
-}</pre></details></article><article>已合并 · 0</article></div></section><section id="s3"><h2>角色与实例</h2><details><summary>Agent 01 · lead · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;lead&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 02 · design · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;design&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 03 · data · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;data&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 04 · product · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;product&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 05 · ux · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;ux&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 06 · systems · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;systems&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 07 · build · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;build&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 08 · review · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;review&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 09 · test · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;test&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 10 · release · 已核验</summary><pre>{
-  &quot;role&quot;: &quot;release&quot;,
-  &quot;verified&quot;: true
-}</pre></details><details><summary>Agent 11 · docs · 待核验</summary><pre>{
-  &quot;role&quot;: &quot;docs&quot;,
-  &quot;verified&quot;: false
-}</pre></details><details><summary>Agent 12 · support · 待核验</summary><pre>{
-  &quot;role&quot;: &quot;support&quot;,
-  &quot;verified&quot;: false
-}</pre></details></section><section id="s4"><h2>决策中心</h2><details><summary>审批与历史</summary><pre>[
-  &quot;DB-02&quot;,
-  &quot;DB-03&quot;
-]</pre></details></section><section id="s5"><h2>验证证据</h2><details><summary>验收记录</summary><pre>{
-  &quot;task&quot;: &quot;AT-01&quot;,
-  &quot;result&quot;: &quot;PASS&quot;
-}</pre></details></section><section id="s6"><h2>知识库</h2><details><summary>项目经验</summary><pre>[
-  &quot;示例 · 保留离线验收记录&quot;
-]</pre></details></section><section id="s7"><h2>组织进化</h2><details><summary>改进提案</summary><pre>[
-  &quot;示例 · 缩短验证等待时间&quot;
-]</pre></details></section><section id="s8"><h2>报告</h2><details><summary>交接摘要</summary><pre>{
-  &quot;ready&quot;: 7
-}</pre></details></section><section id="s9"><h2>运行设置</h2><details><summary>连接本地快照</summary><pre>{
-  &quot;factoryRoot&quot;: &quot;Settings → Plugins → Software Factory → Factory directory&quot;,
-  &quot;refresh&quot;: &quot;./ai-org dashboard&quot;
-}</pre></details></section></main>
+<main hidden></main>
 <footer><code>./ai-org dashboard</code><span>上海时间 · UTC+08:00</span></footer>
 <div id="ghosts" aria-hidden="true"></div>
 <dialog><form method="dialog"><button>关闭 ×</button></form><h3></h3><div id="preview"></div></dialog>
@@ -360,8 +264,8 @@ const strings={
   '原生问答':['Bot replies','Bot 応答','Bot 응답'],'运行租约':['Leases','リース','실행 임대'],'待交接':['Handoffs','引き継ぎ','인계 대기'],'待决策':['Decisions','承認待ち','승인 대기'],
   '项目名称':['Project','プロジェクト名','프로젝트명'],'技术栈':['Stack','技術','기술'],'交接 / 总计':['Ready / total','準備 / 合計','준비 / 전체'],'最近活动':['Activity','更新','최근 활동'],'状态':['State','状態','상태'],
   '经营与质量指标':['Operations & quality','運用と品質','운영 및 품질'],'首次验收':['First pass','初回合格','첫 통과'],'组织状态':['Organization','組織の状態','조직 상태'],'智能体阵列':['Agent matrix','エージェント','에이전트 현황'],'已核验':['Verified','検証済み','검증됨'],'待核验':['Pending','未検証','검증 대기'],
-  '本地快照':['Local snapshot','ローカルデータ','로컬 스냅샷'],'未连接':['Offline','未接続','연결 안 됨'],'重新读取快照':['Refresh','更新','새로 고침'],'启动演示':['Start demo','デモ開始','데모 시작'],'停止演示':['Stop demo','デモ終了','데모 종료'],'演示中':['DEMO','デモ','데모'],'关闭':['Close','閉じる','닫기'],
-  '未连接快照，打开安装与接入或启动演示。':['Connect a factory in Setup or start the demo.','セットアップから接続するか、デモを開始します。','설정에서 연결하거나 데모를 시작하세요.'],'读取失败，保留上次视图':['Read failed. Last view retained.','読込失敗。前の画面を保持します。','읽기 실패. 이전 화면을 유지합니다.'],'载入录像':['Load video','録画を読み込む','녹화 불러오기'],'另存为':['Save as','名前を付けて保存','다른 이름으로 저장'],'正在读取…':['Loading…','読み込み中…','불러오는 중…'],'请通过独立页打开附件。':['Open the file in the standalone dashboard.','単独ページから開いてください。','독립 페이지에서 여세요.'],
+  '本地快照':['Local snapshot','ローカルデータ','로컬 스냅샷'],'未连接':['Offline','未接続','연결 안 됨'],'重新读取快照':['Refresh','更新','새로 고침'],'关闭':['Close','閉じる','닫기'],
+  '请在安装与接入中连接工厂。':['Connect a factory in Setup.','セットアップで工場に接続してください。','설정에서 팩토리에 연결하세요.'],'读取失败，保留上次视图':['Read failed. Last view retained.','読込失敗。前の画面を保持します。','읽기 실패. 이전 화면을 유지합니다.'],'载入录像':['Load video','録画を読み込む','녹화 불러오기'],'另存为':['Save as','名前を付けて保存','다른 이름으로 저장'],'正在读取…':['Loading…','読み込み中…','불러오는 중…'],'请通过独立页打开附件。':['Open the file in the standalone dashboard.','単独ページから開いてください。','독립 페이지에서 여세요.'],
   '快照读取中断':['Incomplete snapshot','読込中断','읽기 중단'],'快照包含不支持的内容':['Unsupported snapshot content','未対応の内容','지원하지 않는 콘텐츠'],'快照格式不兼容':['Incompatible snapshot','非対応の形式','호환되지 않는 형식'],
   '待规划':['Backlog','未着手','대기'],'开发中':['In progress','開発中','개발 중'],'验证中':['Verifying','検証中','검증 중'],'等待审批':['Approval','承認待ち','승인 대기'],'已合并':['Merged','マージ済み','병합 완료'],'暂停、阻塞或取消':['Paused, blocked or cancelled','一時停止・ブロック・中止','일시 정지, 차단 또는 취소'],
   '本地平台登记':['Local registration','ローカル登録','로컬 등록'],'原生回执':['Bot receipts','Bot 受信記録','Bot 응답 기록'],'审批与历史':['Approval history','承認履歴','승인 기록'],'验收报告':['Acceptance report','検証レポート','검증 보고서'],'验收记录':['Acceptance records','検証記録','검증 기록'],'逐项验收与异常重放':['Checks & fault replay','検証と障害の再生','검증 및 오류 재생'],'独立审查':['Independent review','独立レビュー','독립 검토'],'组织原则':['Principles','原則','원칙'],'项目经验':['Lessons','学び','교훈'],'可复用资产':['Assets','再利用可能な資産','재사용 자산'],'改进提案':['Proposals','提案','제안'],'对照实验':['Experiments','比較実験','비교 실험'],'交接摘要':['Handoff summary','引き継ぎ概要','인계 요약'],'连接本地快照':['Connect a snapshot','接続先','스냅샷 연결']
@@ -458,7 +362,9 @@ function gauge(article, value) {
   }
   const ctx = canvas.getContext('2d')
   ctx.clearRect(0, 0, 160, 64)
-  const [count, max = 12] = value.split('/').map(Number)
+  const [count, max] = value.split('/').map(Number)
+  canvas.hidden = !max
+  if (!max) return
   ctx.fillStyle = getComputedStyle($('strong', article)).color
   for (let i = 0; i < 12; i++) {
     const height = 10 + i * 4
@@ -520,13 +426,13 @@ function drawRadar() {
   circle(0, 0, radius)
   ctx.fill()
   const mono = getComputedStyle($('#stamp')).fontFamily
-  for (let i = 0; i < total; i++) {
-    const angle = i * 2 * Math.PI / total - Math.PI / 2
+  for (let i = 0; i < agents.length; i++) {
+    const angle = i * 2 * Math.PI / agents.length - Math.PI / 2
     const x = Math.cos(angle) * radius
     const y = Math.sin(angle) * radius
     ctx.strokeStyle = '#265d68'
     line(x * .49, y * .49, x, y)
-    const passed = !demo && agents[i] ? agents[i].dataset.verified==='true' : i < verified
+    const passed = agents[i]?.dataset.verified==='true'
     const color = passed ? '#00ff9d' : '#ffb800'
     ctx.fillStyle = color
     ctx.shadowBlur = 12
@@ -540,7 +446,7 @@ function drawRadar() {
     ctx.font = '10px ' + mono
     ctx.textAlign = Math.abs(x) < 1 ? 'center' : x > 0 ? 'left' : 'right'
     ctx.fillStyle = '#9ab9cf'
-    const label = width < 355 || total > 14 ? String(i + 1).padStart(2, '0') : (roles[i] || 'AGT-' + (i + 1)).toUpperCase()
+    const label = width < 355 || total > 14 ? String(i + 1).padStart(2, '0') : (roles[i] || '').toUpperCase()
     ctx.fillText(label, x * 1.15, y * 1.19, Math.max(43, width / 2 - Math.abs(x * 1.15) - 5))
   }
   ctx.fillStyle = '#091925'
@@ -570,7 +476,7 @@ const queues = new WeakMap()
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 function tone(node) {
   const value = node.textContent
-  node.classList.toggle('warn', /DEMO|STOP|WAIT|BLOCK|PAUSE|样例|演示|失败|离线/.test(value))
+  node.classList.toggle('warn', /STOP|WAIT|BLOCK|PAUSE|失败|离线/.test(value))
   node.classList.toggle('busy', /SYNC|PARS|DISPATCH|READ|加载|只读/.test(value))
 }
 function animate(node, frames, duration, easing = 'ease-out') {
@@ -635,7 +541,6 @@ function roll(article, value) {
 let serial = 0
 let generation = 0
 const points = []
-const random = (low, high) => low + (demo ? Math.random() : .5) * (high - low)
 const clamp = (n, low, high) => Math.max(low, Math.min(n, high))
 function particle(name) {
   const node = document.createElement('div')
@@ -653,21 +558,21 @@ async function fly(card, change) {
   const id = ++serial
   const ghost = particle('ghost')
   const badge = document.createElement('span')
-  badge.textContent = demo ? 'DEMO · AGT-' + String(id).padStart(2, '0') : 'SYNC'
+  badge.textContent = 'SYNC'
   ghost.append(badge)
   const [tx, ty] = destination(card)
   const prior = points[id % 4]
   const far = prior && Math.hypot(prior[0] - tx, prior[1] - ty) > innerWidth * .22
-  const [sx, sy] = far ? prior : [tx > innerWidth / 2 ? random(.08,.36)*innerWidth : random(.64,.92)*innerWidth, random(.16,.84)*innerHeight]
+  const [sx, sy] = far ? prior : [tx > innerWidth / 2 ? .22*innerWidth : .78*innerWidth, .5*innerHeight]
   points[id % 4] = [tx, ty]
   const dx = tx - sx
   const dy = ty - sy
-  const bend = random(.11,.28) * (id % 2 ? 1 : -1)
+  const bend = .195 * (id % 2 ? 1 : -1)
   const cx = sx + dx * .38 + dy * bend
   const cy = sy + dy * .38 - dx * bend
   const trail = Array.from({ length:reduced.matches ? 0 : 14 }, () => particle('trail'))
   const started = performance.now()
-  const duration = reduced.matches ? 1 : random(410,545)
+  const duration = reduced.matches ? 1 : 480
   function frame(now) {
     if (generation !== epoch || !card.isConnected) {
       ghost.remove()
@@ -732,72 +637,7 @@ function updateCard(card, value, reset = false) {
     animate(preview,[{transform:'translateY(8px)',opacity:0},{transform:'none',opacity:1}],320,spring)
   }
 }
-let demo = false
-let timer
-const statuses = ['ACTIVE','PARSING','SYNCING','VERIFIED','DISPATCHING']
-function simulate() {
-  if (!demo) return
-  const candidates = all('[data-key]').filter(card => {
-    const box = card.getBoundingClientRect()
-    return box.bottom > 55 && box.top < innerHeight - 36
-  })
-  const pool = candidates.length >= 2 ? candidates : all('[data-key]')
-  const count = Math.min(pool.length, Math.floor(random(2,5)))
-  for (let i = 0; i < count; i++) {
-    const [card] = pool.splice(Math.floor(Math.random() * pool.length), 1)
-    const current = valueOf(card)
-    let next
-    if ($('.state',card)) {
-      const choices = statuses.filter(s => s !== current)
-      next = choices[Math.floor(Math.random() * choices.length)]
-    } else if ($('strong',card)) {
-      const [value, max] = current.split('/').map(Number)
-      const n = max || 24
-      const updated = (value + Math.floor(random(1, Math.max(2,n)))) % (n + 1)
-      next = max ? updated + '/' + max : String(updated)
-    } else {
-      next = '首次验收 ' + random(76,100).toFixed(1) + '%'
-    }
-    fly(card, () => updateCard(card, next))
-  }
-  timer = setTimeout(simulate, random(1350,1950))
-}
-let savedView
-function toggleDemo() {
-  demo = !demo
-  $('#demo').setAttribute('aria-pressed', String(demo))
-  $('#demo span').textContent = local(demo ? '停止演示' : '启动演示')
-  paintIcon($('#demo i'), demo ? 'stop' : 'play')
-  $('#refresh').disabled = demo
-  pop($('#mode'), demo ? local('演示中') : sourceMode, true)
-  if (demo) {
-    savedView={nodes:[...$('main').childNodes],stamp:$('#stamp').textContent,message:$('#notice').textContent}
-    $('main').replaceChildren(parseSnapshot(initial))
-    $('#stamp').textContent=initialStamp
-    notice()
-    decorate()
-    scrollTo(0,0)
-    simulate()
-  } else {
-    clearTimeout(timer)
-    resetMotion()
-    $('main').replaceChildren(...savedView.nodes)
-    $('#stamp').textContent=savedView.stamp
-    notice(savedView.message)
-    $('main').hidden=$('nav').hidden=!revision
-    observer.disconnect()
-    if(revision){observer.observe($('.radar'));drawRadar()}
-    $('#demo').disabled = true
-    setTimeout(() => {
-      $('#demo').disabled = false
-      if (bridge) refresh()
-    }, 1250)
-  }
-}
-
 const bridge = window.orca?.plugin
-const initial = $('main').innerHTML
-const initialStamp = $('#stamp').textContent
 let sourceMode
 let revision = ''
 let loading = false
@@ -956,10 +796,6 @@ function mount(html, time, mode) {
     video.replaceWith(play)
   }
   $('main').replaceChildren(fragment)
-  if (changes.length) {
-    $('#demo').disabled = true
-    setTimeout(() => { $('#demo').disabled = false }, 1250)
-  }
   $('#stamp').textContent = time
   sourceMode = mode
   pop($('#mode'),mode,true)
@@ -988,7 +824,7 @@ async function receive(first, version, file) {
   return new Blob(chunks)
 }
 async function refresh(manual = false) {
-  if (demo || loading || $('#demo').disabled) return
+  if (loading) return
   if (!bridge) {
     if (manual) location.reload()
     return
@@ -996,14 +832,12 @@ async function refresh(manual = false) {
   loading = true
   try {
     const result = await bridge.request('factory.read', { known:revision })
-    if (demo) return
-    if (result.sample) {
+    if (result.disconnected) {
       revision = ''
       disconnect()
     } else {
       if (!result.unchanged) {
         const body = await (await receive(result,result.revision)).text()
-        if (demo) return
         mount(body,result.time,local('本地快照'))
         revision = result.revision
       }
@@ -1060,12 +894,15 @@ $('dialog').addEventListener('close', () => {
 })
 const observer = new ResizeObserver(drawRadar)
 function disconnect(){
+  resetMotion()
+  previous.clear()
+  observer.disconnect()
   sourceMode=local('未连接')
   $('main').replaceChildren()
   $('main').hidden=$('nav').hidden=true
   $('#stamp').textContent='—'
   $('#mode').textContent=sourceMode
-  notice(local('未连接快照，打开安装与接入或启动演示。'))
+  notice(local('请在安装与接入中连接工厂。'))
 }
 async function startSnapshot(){
 try {
@@ -1084,7 +921,6 @@ $('h1').textContent=local('研发组织 · 本地控制台')
 $('nav').setAttribute('aria-label',local('控制台导航'))
 $('.source small').textContent=local('上海时间')
 $('footer span').textContent=local('上海时间')+' · UTC+08:00'
-$('#demo span').textContent=local('启动演示')
 $('#refresh').title=local('重新读取快照')
 $('#refresh').setAttribute('aria-label',$('#refresh').title)
 $('dialog button').textContent=local('关闭')+' ×'
@@ -1104,14 +940,13 @@ $('nav').addEventListener('wheel', event => {
     if (nav.scrollLeft !== before) event.preventDefault()
   }
 }, { passive:false })
-$('#demo').addEventListener('click',toggleDemo)
 $('#refresh').addEventListener('click', () => refresh(true))
 $('main').addEventListener('click', attachment)
 addEventListener('scroll', activeSection, { passive:true })
 addEventListener('resize', activeSection)
 if (bridge) {
   refresh()
-  setInterval(() => { if (!document.hidden && !demo) refresh() },5000)
+  setInterval(() => { if (!document.hidden) refresh() },5000)
 }
 }
 startSnapshot()

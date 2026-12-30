@@ -1,11 +1,10 @@
 import json
 import re
-import tempfile
 import time
-from pathlib import Path
-from core import (ROOT, ORG, audit, clean, config, digest, encode, meta, one, project, read,
+from core import (ROOT, audit, clean, digest, encode, meta, one, project, read,
                   require, rows, save, task, transaction, uid)
 from gates.driver import verify_code
+from scheduler.queueing import validate
 from decisions import authorized, request
 from orchestrator.pipeline import source
 
@@ -51,39 +50,48 @@ def index(p):
 
 def propose(db,problem,evidence):
     pid='P-'+digest([problem,evidence])[:16]
-    proposal=dict(id=pid,problem=problem,evidence=evidence,root_cause='仅凭写操作反馈无法识别退出时数据丢失',
-        proposed_change='对比仅检查初始查询与跨进程完整回归的拦截效果',expected_benefit='识别持久化回归',
-        possible_side_effects='增加测试耗时',affected_components=['verification'],benchmark_plan='隔离运行已知错误和修正样本，测误报与漏报',
-        approval_requirement='独立评审和主人批准后方可改变正式规则',rollback_plan='保留上一版配置和驱动，恢复已批准的快照')
+    proposal=dict(id=pid,problem=problem,evidence=evidence,
+        benchmark_plan='在同一任务的失败与通过版本上重放已冻结的验收合同',
+        approval_requirement='独立评审和主人批准后方可改变正式规则',rollback_plan='恢复已批准的快照')
     db.execute("INSERT OR IGNORE INTO evolution_proposals VALUES(?,?,'PROPOSED',?)",(pid,encode(proposal),time.time()))
     save(ROOT/'evolution/proposals'/(pid+'.json'),proposal)
     return proposal
 
 
 def evolve():
-    counts=rows('SELECT result,count(*) n FROM evidence GROUP BY result')
-    require(any(x['result']=='FAIL' for x in counts),'缺少失败数据')
+    failures=rows("SELECT id,task,project,attempt,revision FROM evidence WHERE result='FAIL' ORDER BY at DESC LIMIT 50")
+    require(failures,'缺少失败数据')
     with transaction() as db:
-        return propose(db,'跨进程持久化需要用户路径回归',counts)
+        return propose(db,'复核已记录的验收失败',failures)
 
 
 def experiment(pid):
-    proposal=one('SELECT * FROM evolution_proposals WHERE id=?',pid)
-    failed=dict(task('FACTORY-001'),attempt=1)
-    fixed=task('FACTORY-002')
-    require(fixed['status']=='READY_FOR_HANDOFF','修复样本尚未通过验收')
+    proposal=json.loads(one('SELECT body FROM evolution_proposals WHERE id=?',pid)['body'])
+    evidence=proposal['evidence']
+    require(isinstance(evidence,list),'需要含任务验收记录的提案')
+    ids=[ref['id'] for ref in evidence if isinstance(ref,dict) and ref.get('id')]
+    pair=rows("""SELECT a.task,a.attempt AS failed,b.attempt AS passed,
+                     a.details AS original,b.details AS fixed FROM evidence a JOIN evidence b
+                     ON b.task=a.task AND b.project=a.project AND b.attempt>a.attempt
+                     WHERE a.id IN (SELECT value FROM json_each(?)) AND a.profile='python-cli' AND a.result='FAIL' AND b.result='PASS'
+                     ORDER BY b.at DESC LIMIT 1""",encode(ids))
+    require(pair,'缺少同一 CLI 任务先失败后通过的验收记录')
+    row=pair[0]
+    item=task(row['task'])
+    contract=validate(json.loads(item['contract']))
     eid=uid('EXP')
     records=[]
-    for item,expected in [(failed,'FAIL'),(fixed,'PASS')]:
-        sample=source(item)
-        base=dict(verification_profile='python-cli',cases=[dict(args=['list'],exit=0,stdout='[]\n',check='initial')],required_evidence=['initial'])
-        for variant,contract in [('baseline',base),('candidate',json.loads(item['contract']))]:
-            start=time.monotonic()
-            result=verify_code(sample,contract)
-            records.append(dict(task=item['id'],attempt=item['attempt'],variant=variant,expected=expected,observed=result['result'],seconds=time.monotonic()-start,
-                                correct=result['result']==expected,assertions=result['assertions'],source=digest(sample),error=result.get('error')))
-    report=dict(id=eid,proposal=pid,records=records,sample_size=2,limit='隔离样本各一次，样本不足，非生产变更',
-                baseline=sum(x['correct'] for x in records if x['variant']=='baseline'),candidate=sum(x['correct'] for x in records if x['variant']=='candidate'))
+    for key,detail in [('failed','original'),('passed','fixed')]:
+        prior=json.loads(row[detail])
+        path=source(dict(item,attempt=row[key]))
+        require(digest(path)==prior['source'] and digest(contract)==prior['contract'],'历史版本或合同已变化')
+        start=time.monotonic()
+        result=verify_code(path,contract)
+        records.append(dict(task=item['id'],attempt=row[key],expected=prior['result'],observed=result['result'],
+                            seconds=time.monotonic()-start,correct=result['result']==prior['result'],
+                            assertions=result['assertions'],source=prior['source'],error=result.get('error')))
+    report=dict(id=eid,proposal=pid,records=records,sample_size=len(records),
+                reproduced=all(x['correct'] for x in records))
     with transaction() as db:
         db.execute('INSERT INTO experiments VALUES(?,?,?,?)',(eid,pid,encode(report),time.time()))
         db.execute("UPDATE evolution_proposals SET status='AWAITING_REVIEW' WHERE id=?",(pid,))

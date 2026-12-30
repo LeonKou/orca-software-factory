@@ -47,7 +47,7 @@ export default function snapshots(orca, managed) {
     const root = await directory()
     if (!root) {
       snapshot = null
-      return { sample: true }
+      return { disconnected: true }
     }
     const { data } = await readInside(root, 'dashboard/index.html', snapshotLimit)
     const revision = createHash('sha256').update(data).digest('hex')

@@ -125,7 +125,7 @@ def dashboard():
         native={key:bot.get(key) for key in ('registered','home_session','checked_at','paused','verification')}
         cards.append(detail(f"{value['name']} · {role} · {state}",dict(native=native,policy=value,
                             instances=rows('SELECT * FROM agent_instances WHERE role=? ORDER BY started DESC',role))))
-    panel('角色与实例','<p>本地平台登记 · <a href="../reports/organization/native.json">原生回执</a>　执行器见实例表，离线夹具仅供验收。</p>'+''.join(cards))
+    panel('角色与实例','<p>本地平台登记 · <a href="../reports/organization/native.json">原生回执</a>　执行器见实例表。</p>'+''.join(cards))
     panel('决策中心',detail('审批与历史',rows('SELECT * FROM decisions'))+'<code>主人终端执行 ./ai-org approve / reject / defer 决策编号</code>')
     retry_links=''.join('<p><a href="../'+esc(x['path'])+'">'+esc(x['task']+' · 输出失败重试 · '+x['kind'])+'</a></p>' for x in rows("SELECT task,path,kind FROM artifacts WHERE kind LIKE 'output-retry-%' ORDER BY at DESC"))
     media=[]

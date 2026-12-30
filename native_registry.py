@@ -90,7 +90,7 @@ def challenge(root, mapping, run, role, receive=False):
         expected='FACTORY_OK '+role+' '+nonce
         record=dict(role=role,bot=bot['id'],run=run,nonce=nonce,expected=expected,state='SUBMITTING',created=time.time())
         write(path,record)
-        body=('软件工厂插件只读连通性核验，仅含合成数据。请勿读取文件、项目、凭据、其他聊天或修改任何资源，不派工。'
+        body=('软件工厂插件只读连通性核验，仅校验本次随机挑战。请勿读取文件、项目、凭据、其他聊天或修改任何资源，不派工。'
               '请仅使用 Orca orchestration reply 回复原消息一次，正文严格为下一行，不附说明或标点。\n'+expected)
         receipt=cli('orchestration','send','--run',run,'--type','question','--chat','new','--to','bot:'+bot['id'],
             '--subject',nonce,'--body-file','-',body=body)

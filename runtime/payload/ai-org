@@ -51,7 +51,6 @@ def manual(name):
                 trigger='显式 CLI 调用',inputs=USAGE[name] or '当前组织状态',preconditions='本机项目已授权，目标存在，状态与预算有效',
                 steps=['检查参数和当前记录','按角色路由到 '+name,'读取 JSON 结果并核对项目及证据'],permissions='当前项目与本地角色策略，受保护操作需人工确认',
                 output='JSON 对象、数组或工件路径',success='退出 0 且业务结果可用，模型输出仍需门禁',failure='非零或 BLOCKED，检查任务事件及失败证据',
-                example='./ai-org '+name+' '+USAGE[name].replace('PROJECT','factory-demo').replace('TASK','FACTORY-001').replace('GOAL','核实持久化'),
                 applicable='管理与规划适用已注册项目，执行受信 Python 单文件 CLI 或独立离线 HTML')
 
 

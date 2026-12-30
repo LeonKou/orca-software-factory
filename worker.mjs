@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url'
 import snapshots from './snapshot.mjs'
 
 const pluginDir = dirname(fileURLToPath(import.meta.url))
-const lifecycle = new Set(['install','installTools','challenge','collectCheck','backup','upgrade','rollback','exercise','resetLab'])
+const lifecycle = new Set(['install','installTools','challenge','collectCheck','backup','upgrade','rollback'])
 const tasks = new Set(['dispatch','review','verify','explore','gate','handoff','merge-request','record-merge','pause','resumeTask','cancel'])
-const permitted = new Set([...lifecycle, ...tasks, 'workflow','advance','block','import','example','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
+const permitted = new Set([...lifecycle, ...tasks, 'workflow','advance','block','import','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
 const children = new Set()
 let closing = false
 
@@ -41,6 +41,7 @@ async function prepare(layout) {
   const lock = JSON.parse(await readFile(join(profile,'plugins/plugins.lock.json'),'utf8'))
   const entry = lock.plugins[key]
   requireValue(entry?.contentHash === revision,'profile')
+  layout.source=entry.source?.kind
   for (const path of [join(profile,'plugins-data'),dirname(base),base]) {
     try { await mkdir(path,{ mode:0o700 }) } catch (error) { if (error.code !== 'EEXIST') throw error }
     requireValue(await realpath(path) === path && (await stat(path)).isDirectory(),'unsafePath')
@@ -101,7 +102,6 @@ export async function deactivate() {
 
 function checkedRequest(data) {
   const { action,task,project,contract,source,name,run,commit,mapping,executor,model,job,path,role,goal }=data
-  requireValue(permitted.has(action),'unknown')
   if (tasks.has(action)) requireValue(/^[A-Za-z][A-Za-z0-9_-]{2,63}$/.test(task || ''),'taskId')
   if (action==='import') requireValue(/^[a-z][a-z0-9-]{1,48}$/.test(project || '') && isAbsolute(path),'projectPath')
   if (action==='enqueue') requireValue(contract?.id && JSON.stringify(contract).length<100000,'contract')
@@ -130,7 +130,6 @@ export default function activate(orca) {
   const layout=hostLayout(pluginDir,process.env.ORCA_USER_DATA_PATH)
   let stage='checking', failure='', health=null, current=null, last=null
   const managed=layout.base && join(layout.base,'site/live')
-  const lab=layout.base && join(layout.base,'rehearsal/live')
   const selected=async () => (await orca.settings.get('factoryRoot'))?.trim() || managed
   snapshots(orca,async()=>managed && await exists(join(managed,'dashboard/index.html')) ? managed : null)
   function publish(next) {
@@ -173,9 +172,9 @@ export default function activate(orca) {
     })
     return {started:true}
   }
-  orca.panels.handle('factory.state',async ({cursor,view}={})=>{
-    const root=view==='lab'?lab:await selected()
-    const state={system:layout.system,arch:layout.arch,stage,failure,health,current,last,root:root || '',
+  orca.panels.handle('factory.state',async ({cursor}={})=>{
+    const root=await selected()
+    const state={source:layout.source,system:layout.system,arch:layout.arch,stage,failure,health,current,last,root:root || '',
       managed:root===managed && !!managed,language:await orca.storage.get('language') || 'en'}
     if (layout.supported && layout.base && root && !['unsafePath','profile'].includes(failure) && await exists(join(root,'data/org.db'))) {
       try { state.board=await engine(layout.base,{action:'board',root,cursor}) }
@@ -199,12 +198,12 @@ export default function activate(orca) {
     await orca.settings.set('factoryRoot',root)
     return {root}
   })
-  orca.panels.handle('factory.details',async ({task,view})=>{
-    const root=view==='lab'?lab:await selected()
+  orca.panels.handle('factory.details',async ({task})=>{
+    const root=await selected()
     return engine(layout.base,{action:'details',root,task})
   })
-  orca.panels.handle('factory.media',async ({task,view,file,offset,video})=>{
-    const root=view==='lab'?lab:await selected()
+  orca.panels.handle('factory.media',async ({task,file,offset,video})=>{
+    const root=await selected()
     return engine(layout.base,{action:'media',root,task,file,offset,video})
   })
   orca.panels.handle('factory.export',async ({task,file})=>{
@@ -222,6 +221,7 @@ export default function activate(orca) {
   })
   orca.panels.handle('factory.action',async data=>{
     requireValue(data.confirmed===true,'confirm')
+    requireValue(permitted.has(data.action) || data.action==='decision','unknown')
     if (data.action==='install') return start(checkedRequest(data))
     if (data.action==='installTools') {
       requireValue(data.source==='official' || (typeof data.source==='string' && isAbsolute(data.source)),'toolSource')

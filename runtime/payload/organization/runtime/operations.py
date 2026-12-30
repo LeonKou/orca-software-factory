@@ -21,7 +21,7 @@ def control(action,t=None):
             if action=='resume':
                 require(item['status'] in ('PAUSED','AWAITING_APPROVAL','BLOCKED') and approved(db,item),'需先解决阻塞或审批')
                 require(not item['deadline'] or time.time()<item['deadline'],'已超预算，需重新规划')
-            return transition(db,t,state,'commander',action)
+            return transition(db,t,state,'operator',action)
         stopped=int(action=='stop')
         db.execute('UPDATE organizations SET stopped=?',(stopped,))
         audit(db,'commander','SYSTEM_STOP' if stopped else 'RESUME')

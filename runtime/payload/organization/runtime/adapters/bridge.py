@@ -97,14 +97,12 @@ def probe(cfg,read_only=False):
         v=subprocess.run([cli,'--version'],capture_output=True,text=True,timeout=10,check=True)
         require(v.stdout.strip()=='1.4.326','Orca 版本待复核')
     else:
-        require(kind in ('ade','fixture'),'未知平台')
+        require(kind=='ade','未知平台')
         nonce=uid('probe')
         result=run([cli],encode(dict(op='probe',protocol=1,challenge=nonce)))
         require(result['protocol']==1 and result['challenge']==nonce and result['platform']==kind,'平台握手不匹配')
         require(result['bots']==bots and result['skills']==skills,'角色或技能版本不一致')
         require(FEATURES<=set(result['features']),'ADE 缺少能力 '+str(sorted(FEATURES-set(result['features']))))
-        if kind=='fixture':
-            require((ROOT.parent/'.lab').is_file() and Path(cli)==ROOT/'tests/fixture.py','夹具只适用于隔离验收站点')
     return dict(platform=kind,executor=cfg.get('executor','codex' if kind=='orca' else kind),roles=len(bots),bindings='READ_ONLY' if read_only else 'PASS',source_skill=legacy,native_roundtrip='UNVERIFIED')
 
 
@@ -127,7 +125,7 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
         if role in readiness['source_skill']:
             req['skill_sha256']=config('role-skills.json')[role]['source_sha256']
         req={k:req[k] for k in ('protocol','request','project','task','role','bot','skill_sha256','deadline')}
-        body=('软件工厂便携版原生只读连通性测试。仅依据下面的合成数据答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
+        body=('软件工厂便携版原生只读连通性测试。仅根据本次校验请求答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
     record=ROOT/'data/outbox'/(req['request']+'.json')
     save(record,dict(request=req,run=run_id,state='SUBMITTING'))
     receipt=run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new','--to','bot:'+req['bot'],'--subject',req['request'],'--body-file','-','--json'],body,30)

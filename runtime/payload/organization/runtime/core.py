@@ -194,7 +194,7 @@ def register(p,root=None,name=None):
         stack=[label for pattern,label in [('*.html','offline-ui'),('*.py','python'),('package.json','node'),('go.mod','go'),('Cargo.toml','rust'),('pom.xml','java')] if any(repo.glob(pattern))]
         for directory in 'context architecture business knowledge decisions tasks plans verification/features verification/journeys verification/drivers verification/assertions verification/fixtures evidence reports releases workspaces'.split():
             (dest/directory).mkdir(parents=True,exist_ok=True)
-        data=dict(project_id=p,name=clean(name or p),description='隔离示例' if new else '注册接管',root_path=str(clean(str(repo))),repository='git' if (repo/'.git').exists() else 'folder',technology_stack=stack,priority=2,status='ACTIVE' if new else 'REGISTERED',owners=['Human Owner'],knowledge_scope=p,budget=config('budgets.yaml')['project'],created=time.time())
+        data=dict(project_id=p,name=clean(name or p),description='托管项目' if new else '注册接管',root_path=str(clean(str(repo))),repository='git' if (repo/'.git').exists() else 'folder',technology_stack=stack,priority=2,status='ACTIVE' if new else 'REGISTERED',owners=['Human Owner'],knowledge_scope=p,budget=config('budgets.yaml')['project'],created=time.time())
         save(dest/'project.yaml',data)
         save(ROOT/'projects/registry'/f'{p}.json',dict(id=p,metadata=f'projects/{p}/project.yaml'))
         save(dest/'PROJECT.md',f"# {data['name']}\n\n{repo}\n\n上下文由 ai-org context {p} 加载。测试入口见 verification/INDEX.md。")

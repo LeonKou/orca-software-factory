@@ -25,8 +25,7 @@ def invoke(role, p, goal, context, t=None, deadline=None):
     native=kind=='orca' and cfg.get('executor')=='native'
     if native:
         require(t and role in ('builder','reviewer'),'原生监督模式只接受任务内的开发与审查，其他角色使用 orca-send')
-    if kind=='fixture':
-        require(p in ('lantern-demo','tide-demo') and project(p)['root']==str(ROOT/'examples'/p),'非测试示例')
+    require(kind in ('orca','ade'),'未知平台')
     limits=config('budgets.yaml')
     start=time.time()
     instance=uid(role)

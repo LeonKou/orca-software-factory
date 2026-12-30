@@ -1,22 +1,4 @@
 {
-  "factory-cli": {
-    "driver": "factory.py",
-    "entry": "factory.py",
-    "stack": "python-cli",
-    "isolation": "bwrap",
-    "assertions": [
-      "empty",
-      "create",
-      "edit",
-      "priority",
-      "validation",
-      "complete",
-      "filter",
-      "persist",
-      "missing",
-      "regression"
-    ]
-  },
   "python-cli": {
     "driver": "cli.py",
     "stack": "python-cli",

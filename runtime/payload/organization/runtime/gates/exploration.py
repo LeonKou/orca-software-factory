@@ -1,7 +1,7 @@
 import json
 import subprocess
 from pathlib import Path
-from core import ROOT, digest, meta, project, require, save, read, encode
+from core import ROOT, digest, meta, project, require, save, encode
 from gates.web import BROWSERS, TOOLS, sandbox
 
 BINARY=TOOLS/'bombadil/0.9.0/bombadil'
@@ -25,8 +25,8 @@ def samples(c):
 
 def execute(path,c,folder,name,replay=None):
     p=c['project_id']
-    require(owned(p) and path.resolve()==path and path.is_file(),'仅允许隔离自有示例')
-    require(path==ROOT/'examples'/p/c['allowed_paths'][0] or meta(p)/'workspaces' in path.parents,'入口超出示例范围')
+    require(owned(p) and path.resolve()==path and path.is_file(),'仅允许受管隔离副本')
+    require(path==ROOT/'examples'/p/c['allowed_paths'][0] or meta(p)/'workspaces' in path.parents,'入口超出项目范围')
     require(BINARY.is_file() and digest(BINARY)==PIN,'Bombadil 缺失或校验失败')
     chrome=BROWSERS/'chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell'
     probes=samples(c)
@@ -64,12 +64,12 @@ def execute(path,c,folder,name,replay=None):
 
 def owned(p):
     root=ROOT/'examples'/p
-    return root.resolve()==root and project(p)['root']==str(root) and read(meta(p)/'project.yaml')['description']=='隔离示例'
+    return root.resolve()==root and project(p)['root']==str(root) and (root/'.git').is_dir()
 
 
 def run(path,c,folder):
     if not owned(c['project_id']):
-        return dict(result='NOT_APPLICABLE',reason='仅限自有隔离示例')
+        return dict(result='NOT_APPLICABLE',reason='仅限受管隔离副本')
     if not samples(c):
         return dict(result='NOT_APPLICABLE',reason='没有独立 fill/click/text 异常用例')
     baseline=ROOT/'examples'/c['project_id']/c['allowed_paths'][0]

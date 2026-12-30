@@ -53,7 +53,6 @@ dialog::backdrop{background:#020510ad;backdrop-filter:blur(4px)}dialog h2{font-s
   <div class="toolbar">
     <select id="language" aria-label="Language / 语言 / 言語 / 언어"><option value="en">English</option><option value="zh">简体中文</option><option value="ja">日本語</option><option value="ko">한국어</option></select>
     <button data-open="setup" data-t="setup"></button>
-    <button id="demo" data-t="demo"></button>
   </div>
 </header>
 <div id="banner" role="status"></div>
@@ -65,7 +64,7 @@ dialog::backdrop{background:#020510ad;backdrop-filter:blur(4px)}dialog h2{font-s
   <div id="lanes" aria-label="Board"></div>
   <div id="bottom"><section><h2 data-t="feed"></h2><ol id="events"></ol></section>
   <section><h2 data-t="decisions"></h2><div id="decisions"></div></section></div>
-  <div class="footer"><button data-open="agents" data-t="agents"></button><button data-open="reports" data-t="reports"></button><button data-open="maintenance" data-t="maintenance"></button><button id="mode" data-t="lab"></button><a href="snapshot.html" data-t="snapshot"></a></div>
+  <div class="footer"><button data-open="agents" data-t="agents"></button><button data-open="reports" data-t="reports"></button><button data-open="maintenance" data-t="maintenance"></button><a href="snapshot.html" data-t="snapshot"></a></div>
 </main>
 <dialog id="drawer"><form method="dialog"><button id="close" aria-label="Close">×</button></form><h2 id="title"></h2><div id="content"></div><output id="response"></output></dialog>
 <dialog id="consent"><h2 data-t="confirm"></h2><p id="scope"></p><form method="dialog"><button data-t="back" value="back"></button><button class="primary" value="yes" data-t="proceed"></button></form></dialog>
@@ -84,25 +83,25 @@ const dictionary = {
  skillExport:['View role skill','查看角色技能','スキルを表示','역할 스킬 보기'],save:['Save skill to the selected bot folder','另存到所选 Bot 的技能目录','選択した Bot のスキルに保存','선택한 Bot 폴더에 스킬 저장'],
  board:['Delivery board','交付看板','デリバリーボード','작업 보드'],
  setup:['Setup','安装与接入','セットアップ','설치 및 연결'],
- demo:['Demo','演示','デモ','데모'],exitDemo:['Exit demo','退出演示','デモを終了','데모 종료'],
- live:['LIVE','实时','ライブ','실시간'],lab:['Rehearsal','隔离验收','検証環境','격리 검증'],production:['Production','正式环境','本番環境','운영 환경'],
- preview:['DEMO · Synthetic data only','演示 · 仅合成数据','デモ · サンプルデータ','데모 · 예시 데이터'],
- labLabel:['LAB · Recorded factory events, synthetic role provider','验收环境 · 真实任务事件，合成角色提供器','検証環境 · 実際のイベント、模擬ロール','검증 환경 · 실제 이벤트, 모의 역할'],
+ live:['LIVE','实时','ライブ','실시간'],
+ catalogUpdates:['Catalog install · Orca manages updates in Settings → Plugins.','目录安装 · 在 Orca 设置 → 插件中管理自动更新。','カタログからインストール済み。Orca の設定 → プラグインで更新を管理します。','카탈로그 설치 · Orca 설정 → 플러그인에서 업데이트를 관리하세요.'],
+ directUpdates:['Direct install · Use Update in Orca. Automatic updates require a catalog install.','直接安装 · 请在 Orca 中点更新。自动更新需要从目录安装。','直接インストール · Orca で更新してください。自動更新にはカタログからのインストールが必要です。','직접 설치 · Orca에서 업데이트하세요. 자동 업데이트는 카탈로그 설치가 필요합니다.'],
+ offline:['Offline','未连接','オフライン','오프라인'],
  disconnected:['Disconnected · retrying','连接中断 · 正在重试','切断 · 再接続中','연결 끊김 · 재시도 중'],
- standalone:['Open the installed Orca panel for live operations. Demo runs offline.','在 Orca 已安装面板中使用真实操作。演示可离线运行。','実操作は Orca パネルから。デモはオフライン対応。','실제 작업은 Orca 패널에서 실행하세요. 데모는 오프라인으로 작동합니다.'],
+ standalone:['Open Software Factory in Orca to connect.','请在 Orca 中打开软件工厂以连接。','Orca でソフトウェア工場を開いて接続してください。','Orca에서 소프트웨어 팩토리를 열어 연결하세요.'],
  all:['All projects','全部项目','全プロジェクト','모든 프로젝트'],project:['Import project','导入项目','プロジェクト取込','프로젝트 가져오기'],
  newTask:['+ New task','＋ 新建任务','＋ タスク作成','＋ 작업 추가'],task:['Task contract','任务合同','タスク契約','작업 계약'],
  projects:['Projects','项目','プロジェクト','프로젝트'],roles:['Bound bots','已绑定 Bot','連携済み Bot','연결된 Bot'],leases:['Leases','运行租约','実行リース','실행 임대'],handoffs:['Handoffs','待交接','引き継ぎ','인계 대기'],decisions:['Decisions','待决策','承認待ち','승인 대기'],
  queue:['Backlog','待规划','バックログ','대기'],build:['In progress','开发中','開発中','개발 중'],verifyLane:['Review & QA','审查与验证','レビュー・検証','검토 및 검증'],approval:['Approval','审批与交接','承認・引き継ぎ','승인 및 인계'],done:['Merged','已合并','マージ済み','병합 완료'],
  feed:['Event stream','任务事件流','イベント履歴','이벤트 기록'],empty:['No tasks','暂无任务','タスクなし','작업 없음'],none:['No records','暂无记录','記録なし','기록 없음'],
  agents:['Agents & skills','智能体与技能','エージェントとスキル','에이전트 및 스킬'],reports:['Quality & evidence','质量与证据','品質と証跡','품질 및 증거'],maintenance:['Maintenance','维护与恢复','保守・復旧','유지 관리'],snapshot:['Snapshot HUD ↗','快照控制台 ↗','スナップショット ↗','스냅샷 ↗'],
- checking:['Checking host & package','检查宿主与组件','ホストとパッケージを確認中','호스트 및 패키지 확인 중'],unpacking:['Extracting verified components','解包已校验组件','検証済みファイルを展開中','검증된 구성 요소 추출 중'],installing:['Initializing factory','初始化工厂','工場を初期化中','공장 초기화 중'],verifying:['Verifying tools and database','核验工具与任务库','ツールと DB を検証中','도구 및 DB 검증 중'],installed:['Engine installed','引擎已安装','エンジン導入済み','엔진 설치됨'],blocked:['Setup blocked','安装受阻','セットアップ停止','설치 차단됨'],rehearsal:['Running two isolated workflows','运行双项目隔离验收','隔離環境で 2 件を検証中','격리된 두 프로젝트 검증 중'],
+ checking:['Checking host & package','检查宿主与组件','ホストとパッケージを確認中','호스트 및 패키지 확인 중'],unpacking:['Extracting verified components','解包已校验组件','検証済みファイルを展開中','검증된 구성 요소 추출 중'],installing:['Initializing factory','初始化工厂','工場を初期化中','공장 초기화 중'],verifying:['Verifying tools and database','核验工具与任务库','ツールと DB を検証中','도구 및 DB 검증 중'],installed:['Engine installed','引擎已安装','エンジン導入済み','엔진 설치됨'],blocked:['Setup blocked','安装受阻','セットアップ停止','설치 차단됨'],
  platform:['This host supports viewing only. Use a Linux x64 execution host with the pinned dependencies.','此宿主仅支持查看。执行需要满足锁定依赖的 Linux x64 节点。','このホストは閲覧専用です。指定依存関係の Linux x64 ホストが必要です。','이 호스트는 보기 전용입니다. 지정된 의존성이 있는 Linux x64 호스트가 필요합니다.'],
  profile:['Installed Orca profile required. Developer folders cannot own a site.','需要正式安装的 Orca 配置目录。开发目录无法托管站点。','インストール済み Orca プロファイルが必要です。開発フォルダーは対象外です。','설치된 Orca 프로필이 필요합니다. 개발 폴더는 지원되지 않습니다.'],
  toolsMissing:['Browser tools are missing. Open Setup to install them.','缺少浏览器工具，请在安装与接入中安装。','セットアップからブラウザーツールを導入してください。','설정에서 브라우저 도구를 설치하세요.'],
  toolSource:['Check the selected tool source','检查所选的工具来源','ツールの入手先を確認してください','도구 출처를 확인하세요'],toolSize:['Tool size limit exceeded','工具大小超过上限','ツールのサイズ制限を超えました','도구 크기 제한 초과'],
  installTools:['Install verified browser tools','安装已校验的浏览器工具','検証済みブラウザーツールを導入','검증된 브라우저 도구 설치'],
- toolInfo:['UI verification and rehearsal require these tools. Downloads from six listed sources use about 210 MB. Verified copies use about 390 MB in plugin storage. Review Chrome terms and vendor licenses first.','界面验证和隔离验收需要以下工具。六个来源下载约 210 MB，插件内校验副本约 390 MB。请先查看 Chrome 条款及各项目许可。','UI 検証とリハーサル用です。6 件の取得元から約 210 MB を取得し専用領域に約 390 MB 保存します。Chrome 規約とライセンスを確認してください。','UI 및 격리 검증용입니다. 6개 출처에서 약 210 MB를 내려받고 플러그인에 약 390 MB를 저장합니다. Chrome 약관과 라이선스를 확인하세요.'],
+ toolInfo:['UI verification requires these tools. Downloads from six listed sources use about 210 MB. Verified copies use about 390 MB in plugin storage. Review Chrome terms and vendor licenses first.','界面验证需要以下工具。六个来源下载约 210 MB，插件内校验副本约 390 MB。请先查看 Chrome 条款及各项目许可。','UI 検証用です。6 件の取得元から約 210 MB を取得し専用領域に約 390 MB 保存します。Chrome 規約とライセンスを確認してください。','UI 검증용입니다. 6개 출처에서 약 210 MB를 내려받고 플러그인에 약 390 MB를 저장합니다. Chrome 약관과 라이선스를 확인하세요.'],
  sources:['Official sources and licenses','官方来源和许可','公式配布元とライセンス','공식 출처 및 라이선스'],official:['Download from official sources','从官方来源下载','公式配布元から取得','공식 출처에서 다운로드'],
  localTools:['Verify local copies','校验本地副本','ローカルのコピーを検証','로컬 사본 확인'],
  workflow:['Start workflow','启动工作流','ワークフローを開始','워크플로 시작'],advance:['Advance with evidence','凭证据推进','証跡で次へ','증거로 진행'],block:['Record blocker','记录阻塞','障害を記録','차단 사유 기록'],subject:['Objective','工作目标','目的','목표'],artifact:['Project evidence path or blocker reason','项目内证据相对路径或阻塞原因','プロジェクト内の証跡パスまたは障害理由','프로젝트 증거 경로 또는 차단 사유'],
@@ -119,22 +118,20 @@ const dictionary = {
  skill:['Missing or changed role skill','角色技能缺失或变更','スキルが不足または変更されました','역할 스킬 누락 또는 변경'],
  cliMissing:['Orca or Codex CLI unavailable','缺少 Orca 或 Codex CLI','Orca または Codex CLI がありません','Orca 또는 Codex CLI 없음'],
  busy:['Operation in progress','操作执行中','処理中','작업 진행 중'],success:['Completed','操作完成','完了','완료'],failed:['Action blocked. Check the details.','操作受阻，请检查详情。','処理を停止しました。詳細を確認してください。','작업 차단됨. 세부 정보를 확인하세요.'],
- labIncomplete:['Interrupted rehearsal. Reset the lab before retrying.','验收中断。请重置隔离环境后重试。','検証中断。検証環境をリセットして再試行してください。','검증이 중단되었습니다. 검증 환경을 초기화하세요.'],
  requirement:['Linux x64 · Python 3.9+ · SQLite JSON1 · tzdata. Tasks require Git and bubblewrap. UI checks also require Node.js and browser tools.','Linux x64 · Python 3.9+ · SQLite JSON1 · 时区数据。执行需 Git、bubblewrap，界面验证还需 Node.js 与浏览器工具。','Linux x64 · Python 3.9+ · SQLite JSON1 · tzdata。実行に Git と bubblewrap、UI 検証に Node.js とブラウザーツールが必要です。','Linux x64 · Python 3.9+ · SQLite JSON1 · tzdata. 실행에는 Git과 bubblewrap, UI 검증에는 Node.js와 브라우저 도구가 필요합니다.'],
  sourceLabel:['Existing tool directory · absolute path','已有工具目录绝对路径','既存ツールの絶対パス','기존 도구 폴더 절대 경로'],
  install:['Check / retry setup','检查 / 重试安装','確認・再試行','확인 / 재시도'],attach:['Attach read-only','只读接管','読み取り専用で接続','읽기 전용 연결'],detach:['Use managed factory','切换到托管工厂','管理下の工場へ戻る','관리 공장으로 전환'],site:['Factory root','工厂根目录','工場のルート','공장 루트 경로'],
  confirm:['Confirm operation','确认操作','操作の確認','작업 확인'],proceed:['Continue','继续','続行','계속'],back:['Cancel','取消','戻る','취소'],close:['Close','关闭','閉じる','닫기'],
  import:['Clone & register','克隆并注册','複製して登録','복제 및 등록'],projectPath:['Local Git repository · absolute path','本地 Git 仓库绝对路径','ローカル Git リポジトリの絶対パス','로컬 Git 저장소 절대 경로'],projectId:['Project ID','项目编号','プロジェクト ID','프로젝트 ID'],
  cloneNote:['Copies committed files into plugin storage. Your source stays separate.','将已提交版本克隆至插件存储，原项目独立保留。','コミット済みの内容を専用領域に複製します。元のプロジェクトは保持されます。','커밋된 버전을 플러그인에 복제합니다. 원본은 유지됩니다.'],
- contract:['Frozen contract · JSON','冻结合同 · JSON','確定した契約 · JSON','확정 계약 · JSON'],enqueue:['Freeze & enqueue','冻结并入队','確定して登録','확정 및 등록'],example:['Create isolated UI task','创建隔离界面任务','隔離 UI タスクを作成','격리 UI 작업 만들기'],
+ contract:['Frozen contract · JSON','冻结合同 · JSON','確定した契約 · JSON','확정 계약 · JSON'],enqueue:['Freeze & enqueue','冻结并入队','確定して登録','확정 및 등록'],
  tools:['Verified tool files','已校验工具文件','検証済みツールファイル','검증된 도구 파일'],skills:['Role skills','角色技能','ロールスキル','역할 스킬'],
  botGuide:['Discover local bots first. Review unique matches. For missing roles, paste the proposals into an Orca bot chat and approve each card. Each request includes the verified role skill. Bot homes stay user-owned.','请先发现现有 Bot 并核对唯一匹配。缺少角色时，将提议粘贴到 Orca Bot 聊天，逐张确认。每个请求自带校验过的角色技能，Bot 家目录由用户管理。','ローカル Bot を確認し、不足するロールだけ Bot チャットに貼り付けて個別に承認します。各リクエストは検証済みのスキルを含みます。','로컬 Bot을 검색하고 누락된 역할만 Bot 채팅에 붙여넣어 개별 승인하세요. 요청마다 검증된 스킬을 포함합니다.'],
  loadBots:['Discover local bots','读取本地 Bot','ローカル Bot を検出','로컬 Bot 검색'],bind:['Verify & bind','核验并绑定','検証して連携','검증 및 연결'],probe:['Verify binding','复核绑定','連携を検証','연결 검증'],executor:['Executor','执行器','実行方法','실행기'],model:['Model · provider/model','模型 · 提供商/模型','モデル · provider/model','모델 · provider/model'],opencode:['Bind OpenCode','绑定 OpenCode','OpenCode 連携','OpenCode 연결'],
  runId:['Authorized Orca run ID','已授权的 Orca 运行编号','承認済み Orca 実行 ID','승인된 Orca 실행 ID'],collect:['Collect reply','收取回执','返信を取得','응답 수집'],
  dispatch:['Dispatch & review','派工与独立审查','実行・独立レビュー','실행 및 독립 검토'],review:['Review again','独立复审','再レビュー','재검토'],verify:['Verify','重新验证','再検証','재검증'],explore:['Explore failures','异常探索','異常探索','오류 탐색'],gate:['Check gates','检查门禁','ゲート確認','게이트 검사'],handoff:['Prepare handoff','准备交接','引き継ぎ作成','인계 준비'],'merge-request':['Request approval','申请审批','承認申請','승인 요청'],'record-merge':['Record existing merge','登记已有合并','既存マージを記録','기존 병합 기록'],
  pause:['Pause','暂停','一時停止','일시 정지'],resumeTask:['Resume task','恢复任务','タスク再開','작업 재개'],cancel:['Cancel task','取消任务','タスク取消','작업 취소'],stop:['Stop dispatch','停止派工','実行停止','실행 중단'],resume:['Resume dispatch','恢复派工','実行再開','실행 재개'],recover:['Recover leases','恢复过期租约','リース復旧','임대 복구'],backup:['Backup','备份','バックアップ','백업'],upgrade:['Upgrade','升级','更新','업그레이드'],rollback:['Roll back','回滚','復元','롤백'],snapshotName:['Snapshot name','快照名','スナップショット名','스냅샷 이름'],
- exercise:['Run isolated acceptance','运行隔离验收','隔離検証を実行','격리 검증 실행'],resetLab:['Reset rehearsal data','重置验收数据','検証データを初期化','검증 데이터 초기화'],'org-doctor':['Health check','健康检查','ヘルスチェック','상태 검사'],dashboard:['Refresh snapshot','刷新快照','スナップショット更新','스냅샷 갱신'],
- labHelp:['Runs two isolated projects with synthetic role replies and real browser, video and fault checks.','独立运行双项目，使用合成角色回执和真实浏览器、录像及异常测试。','模擬応答で 2 件を実行。実ブラウザー、録画、異常検証を使用します。','합성 응답으로 두 프로젝트를 실행하고 실제 브라우저, 녹화 및 오류를 검사합니다.'],
+ 'org-doctor':['Health check','健康检查','ヘルスチェック','상태 검사'],dashboard:['Refresh snapshot','刷新快照','スナップショット更新','스냅샷 갱신'],
  backupHelp:['Stop dispatch before backup, upgrade or rollback. Uninstall deletes managed data, clones and snapshots. Export wanted files first.','备份、升级和回滚前先停派。卸载将删除托管数据、克隆和快照，请先导出所需文件。','バックアップ、更新、復元の前に実行を停止してください。削除時に管理データ、複製、スナップショットが消去されます。必要なファイルを保存してください。','백업, 업그레이드, 복원 전에 실행을 중단하세요. 제거 시 관리 데이터, 복제본 및 스냅샷이 삭제됩니다. 필요한 파일을 먼저 저장하세요.'],
  decision:['Owner decision','主人决策','所有者の判断','소유자 결정'],approve:['Approve','批准','承認','승인'],reject:['Reject','拒绝','却下','거절'],defer:['Defer','延后','保留','보류'],workspace:['Select a local Orca workspace.','请选择本地 Orca 工作区。','ローカルワークスペースを選択してください。','로컬 작업 공간을 선택하세요.'],
  terminal:['Open the new Factory terminal and confirm the exact operation and ID yourself.','请切换到新建的 Factory 终端，亲自核对操作和编号并确认。','新しい端末で操作と ID を確認し、ご自身で入力してください。','새 터미널에서 작업과 ID를 직접 확인하고 입력하세요.'],
@@ -153,8 +150,8 @@ const tones = ['#8faac3','#00f0ff','#aa99ff','#ffb800','#00ff9d']
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const spring = 'cubic-bezier(.34,1.56,.64,1)'
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms))
-let language='en', view='live', state={}, board=null, cursor={}, generation=0, polling=false, timer
-let opened='', selectedTask='', mediaURL='', history=[], demoTimer
+let language='en', state={}, board=null, cursor={}, generation=0, polling=false, timer
+let opened='', selectedTask='', mediaURL='', history=[]
 const cards=new Map(), queues=new Map()
 const translate = key => dictionary[key]?.[locales.indexOf(language)] ?? key
 const request=(name,data={})=>bridge.request('factory.'+name,data,{timeoutMs:30000})
@@ -210,7 +207,7 @@ function confirmAction(text) {
   return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='yes'),{once:true}))
 }
 async function act(action,data={}) {
-  if (!bridge || view!=='live') return report(translate('readOnly'))
+  if (!bridge) return report(translate('readOnly'))
   $('#response').dataset.last=''
   const remote=action==='installTools'&&data.source==='official'?'\n'+translate('toolInfo')+'\n'+state.health.sources.join('\n'):''
   if (!await confirmAction(translate(action)+remote+'\n'+(state.root||'')+'\n'+Object.values(data).map(v=>typeof v==='object'?JSON.stringify(v,null,2):v).join('\n'))) return
@@ -236,8 +233,6 @@ function showLabels() {
   document.documentElement.lang=language==='zh'?'zh-CN':language
   $('#language').value=language
   document.querySelectorAll('[data-t]').forEach(node=>node.textContent=translate(node.dataset.t))
-  $('#demo').textContent=translate(view==='demo'?'exitDemo':'demo')
-  $('#mode').textContent=translate(view==='lab'?'production':'lab')
   $('#lanes').setAttribute('aria-label',translate('board'))
   $('#filter').setAttribute('aria-label',translate('projects'))
   $('#close').setAttribute('aria-label',translate('close'))
@@ -246,7 +241,7 @@ function showLabels() {
     const node=element('section',undefined,'lane')
     node.style.setProperty('--tone',tones[i])
     const title=element('h2',translate(key))
-    title.append(element('span','0','count'))
+    title.append(element('span','—','count'))
     node.append(title,element('div',translate('empty'),'empty'))
     $('#lanes').append(node)
   }
@@ -263,31 +258,27 @@ function showLabels() {
   renderState()
 }
 function renderState() {
-  const demo=view==='demo'
-  const readOnly=demo || view==='lab' || !state.managed || state.stage!=='installed'
+  const readOnly=!state.managed || state.stage!=='installed'
   $('#host').textContent=state.system?[state.system,state.arch,state.health?.release,board?.backend==='ade'?'ADE':board?.backend].filter(Boolean).join(' / ').toUpperCase():'ORCA'
   const issues=[]
-  if (demo) issues.push(translate('preview'))
-  else if (!bridge) issues.push(translate('standalone'))
-  else if (view==='lab') issues.push(translate(board?'labLabel':'labHelp'))
+  if (!bridge) issues.push(translate('standalone'))
   else if (!state.managed && state.root) issues.push(translate('readOnly'))
   else if (state.failure) issues.push(showError(state.failure))
   else if (board && !board.backend) issues.push(translate('binding'))
-  if (!demo && state.readError) issues.push(showError(state.readError))
-  if (!demo && state.current) issues.push(translate(state.current.phase || state.current.action)+'…')
-  if(!demo && state.managed && state.health?.limitation)issues.push(showError(state.health.limitation))
+  if (state.readError) issues.push(showError(state.readError))
+  if (state.current) issues.push(translate(state.current.phase || state.current.action)+'…')
+  if(state.managed && state.health?.limitation)issues.push(showError(state.health.limitation))
   if (board?.stopped) issues.push(translate('stopped'))
-  if(!demo && state.last && !state.last.ok && !state.current && !state.failure)issues.push(showError(state.last.error))
+  if(state.last && !state.last.ok && !state.current && !state.failure)issues.push(showError(state.last.error))
   $('#banner').textContent=issues.join(' · ')
-  $('#live').textContent=translate(demo?'demo':view==='lab'?'lab':state.readError?'disconnected':state.failure && state.managed?'blocked':board?'live':state.stage||'blocked')
-  $('#live').classList.toggle('warn',!board||demo||view==='lab'||!!state.readError||!!state.failure)
+  $('#live').textContent=translate(!bridge?'offline':state.readError?'disconnected':state.failure && state.managed?'blocked':board?'live':state.stage||'blocked')
+  $('#live').classList.toggle('warn',!board||!!state.readError||!!state.failure)
   for(const key of ['project','task']) document.querySelector('[data-open="'+key+'"]').disabled=readOnly || !board
-  $('#mode').disabled=demo || !bridge
-  document.querySelector('[data-open="maintenance"]').disabled=readOnly && !(state.managed && isLive() && state.failure==='version')
+  document.querySelector('[data-open="maintenance"]').disabled=readOnly && !(state.managed && bridge && state.failure==='version')
   if($('#pending'))refreshJobs()
-  if($('#verified'))$('#verified').textContent=(board?.verified||[]).length+'/12 · '+(board?.verified||[]).join(', ')
+  if($('#verified') && board)$('#verified').textContent=(board?.verified||[]).length+'/'+board.roles.length+' · '+(board?.verified||[]).join(', ')
   document.querySelector('[data-open="agents"]').disabled=readOnly || !board
-  if ($('#drawer').open && state.last && !state.current && !demo && $('#response').dataset.last!==JSON.stringify(state.last)) {
+  if ($('#drawer').open && state.last && !state.current && $('#response').dataset.last!==JSON.stringify(state.last)) {
     const result=state.last
     $('#response').dataset.last=JSON.stringify(result)
     $('#response').textContent=translate(result.action)+' · '+(result.ok ? translate('success') : showError(result.error))
@@ -355,7 +346,7 @@ function animate(node,frames,duration,easing='ease-out') {
   return node.animate(frames,{duration,easing}).finished.catch(()=>{})
 }
 function ghost(event,from,to) {
-  if(reduced.matches || !event.actor || to.right<0 || to.left>innerWidth) return
+  if(reduced.matches || !event.actor || !event.instance || to.right<0 || to.left>innerWidth) return
   const x=to.left+Math.min(to.width*.66,155), y=to.top+Math.min(to.height*.5,65)
   if(y<0||y>innerHeight)return
   const origin=[from.left+from.width/2,from.top+22]
@@ -417,7 +408,8 @@ function reset() {
   history=[]
   cursor={}
   board=null
-  counts()
+  for(const count of document.querySelectorAll('.lane .count'))count.textContent='—'
+  $('#filter').replaceChildren(new Option(translate('all'),''))
   $('#events').replaceChildren()
   $('#decisions').replaceChildren()
   document.querySelectorAll('.metric b').forEach(n=>n.textContent='—')
@@ -449,7 +441,7 @@ function render(data,baseline=false) {
     if(!node || node.dataset.status!==task.status || node.querySelector('strong').textContent!==task.title || node.querySelector('.actor').textContent!==(task.actor||'—'))place(task)
   }
   counts()
-  const values=[data.projects.length,data.registered+'/12',data.leases,data.tasks.filter(t=>t.status==='READY_FOR_HANDOFF').length,data.decisions.length]
+  const values=[data.projects.length,data.registered+'/'+data.roles.length,data.leases,data.tasks.filter(t=>t.status==='READY_FOR_HANDOFF').length,data.decisions.length]
   document.querySelectorAll('.metric b').forEach((node,i)=>{
     if(node.textContent===String(values[i]))return
     node.textContent=values[i]
@@ -468,61 +460,25 @@ function render(data,baseline=false) {
     $('#events').replaceChildren(...(rows.length?rows:[element('li',translate('none'),'empty')]))
   }
   const decisions=$('#decisions')
-  const signature=JSON.stringify([language,view,data.decisions])
+  const signature=JSON.stringify([language,state.managed,state.stage,data.decisions])
   if(decisions.dataset.signature!==signature || !decisions.children.length){
     decisions.dataset.signature=signature
     decisions.replaceChildren()
     for(const d of data.decisions){
       const item=element('div',d.id+' · '+d.level+' · '+d.operation+' · '+(d.task||d.project||''),'record')
-      if(state.managed && state.stage==='installed' && view==='live')row(item,...['approve','reject','defer'].map(verdict=>button(verdict,()=>act('decision',{decision:d.id,verdict,minutes:30}))))
+      if(state.managed && state.stage==='installed')row(item,...['approve','reject','defer'].map(verdict=>button(verdict,()=>act('decision',{decision:d.id,verdict,minutes:30}))))
       decisions.append(item)
     }
     if(!data.decisions.length)decisions.append(element('div',translate('none'),'empty'))
   }
 }
-function switchView(next) {
-  clearTimeout(demoTimer)
-  view=next
-  reset()
-  $('#filter').replaceChildren(new Option(translate('all'),''))
-  $('#demo').textContent=translate(view==='demo'?'exitDemo':'demo')
-  $('#mode').textContent=translate(view==='lab'?'production':'lab')
-  if(view==='demo')simulate()
-  else tick()
-  renderState()
-}
-function simulate() {
-  if(view!=='demo')return
-  const stages=['READY','IN_PROGRESS','CODE_REVIEW','VERIFYING','NEEDS_CHANGES','READY_FOR_HANDOFF','DONE']
-  const projects=['Atlas','Orbit','Grove'].map(name=>({id:name,name}))
-  const tasks=Array.from({length:9},(_,i)=>({id:'DEMO-'+(i+1),title:['Atlas API','Orbit CLI','Grove UI'][i%3],project:projects[i%3].name,priority:'P'+(i%3+1),status:stages[i%stages.length],actor:'DEMO'}))
-  let id=0
-  const data={tasks,projects,registered:12,leases:1,quality:{total:0,passed:0},decisions:[],events:[],epoch:'demo',id}
-  render(data,true)
-  function change(){
-    if(view!=='demo')return
-    const pool=[...tasks]
-    data.events=[]
-    const count=2+Math.floor(Math.random()*3)
-    for(let i=0;i<count;i++){
-      const [task]=pool.splice(Math.floor(Math.random()*pool.length),1)
-      const previous=task.status
-      task.status=stages[(stages.indexOf(previous)+1)%stages.length]
-      data.events.push({id:++id,task:task.id,project:task.project,status:task.status,previous,actor:'DEMO',at:Date.now()/1000})
-    }
-    data.id=id;data.leases=(data.leases+count)%7
-    render(data)
-    demoTimer=setTimeout(change,1350+Math.random()*600)
-  }
-  change()
-}
 async function tick() {
   clearTimeout(timer)
-  if(!bridge || view==='demo' || polling)return
+  if(!bridge || polling)return
   polling=true
   const epoch=generation
   try {
-    const result=await request('state',{cursor,view})
+    const result=await request('state',{cursor})
     if(epoch!==generation)return
     state=result
     if(!cursor.epoch && locales.includes(result.language) && result.language!==language){language=result.language;showLabels()}
@@ -533,16 +489,13 @@ async function tick() {
     if(epoch===generation){state.readError=error.message;renderState()}
   } finally {
     polling=false
-    if(view!=='demo')timer=setTimeout(tick,board?.more?60:state.current?550:1800)
+    timer=setTimeout(tick,board?.more?60:state.current?550:1800)
   }
 }
 
 function setupPanel() {
-  if(view!=='live'){
-    block('setup').append(element('p',translate(view==='demo'?'preview':'labLabel')))
-    return
-  }
   const host=block('setup')
+  if(state.source)host.append(element('p',translate(state.source==='marketplace'?'catalogUpdates':'directUpdates')))
   host.append(element('p',[state.system,state.arch,translate(state.stage||'blocked')].join(' · ')),element('p',translate('requirement')))
   const health=state.health
   if(health){
@@ -578,22 +531,18 @@ function setupPanel() {
   const attach=block('site')
   const root=field(attach,'site',state.root || '')
   async function connect(value) {
-    if(!isLive())return
+    if(!bridge)return
     await request('attach',{root:value})
     $('#drawer').close()
-    switchView('live')
+    reset()
+    await tick()
   }
   row(attach,button('attach',()=>connect(root.value.trim())),button('detach',()=>connect('')))
-  if(!state.managed || !health)return
-  const test=block('lab')
-  test.append(element('p',translate('labHelp')))
-  row(test,button('exercise',()=>act('exercise')),button('resetLab',()=>act('resetLab')))
 }
-function isLive(){return Boolean(bridge && view==='live')}
 function taskPanel(){
   const panel=block('task')
   const input=field(panel,'contract','','textarea')
-  input.placeholder='{ "id": "WEB-001", "project_id": "…", "verification_profile": "offline-ui", … }'
+  input.placeholder=translate('contract')
   const load=element('input')
   load.type='file';load.accept='.json,application/json'
   load.onchange=async()=>{if(load.files[0])input.value=await load.files[0].text()}
@@ -617,8 +566,6 @@ function taskPanel(){
       row(flow,...['advance','block'].map(key=>button(key,()=>act(key,{job:item.id,path:proof.value.trim()}))))
     }
   }
-  const example=block('example')
-  example.append(element('p','tide-demo / TIDE-001 · offline-ui'),button('example',()=>act('example')))
 }
 function projectPanel(){
   const panel=block('project')
@@ -708,7 +655,7 @@ function agentPanel(){
   loadBots().catch(error=>{if(panel.isConnected)report(showError(error))})
   if(board.backend==='orca'){
     const check=block('replies')
-    const count=element('code',(board.verified||[]).length+'/12 · '+(board.verified||[]).join(', '))
+    const count=element('code',(board.verified||[]).length+'/'+board.roles.length+' · '+(board.verified||[]).join(', '))
     count.id='verified'
     check.append(count)
     const operation=field(check,'runId')
@@ -744,7 +691,7 @@ async function readMedia(file,video,target,task){
   let offset=0
   const chunks=[]
   while(true){
-    const data=await request('media',{view,task,file,video,offset})
+    const data=await request('media',{task,file,video,offset})
     const part=Uint8Array.from(atob(data.bytes),x=>x.charCodeAt(0))
     chunks.push(part);offset+=part.length
     if(offset>=data.size)break
@@ -773,7 +720,7 @@ function refreshJobs(){
   pending.replaceChildren(...jobs.map(job=>button([translate('collect'),job.role,job.id].join(' · '),()=>act('collect',{job:job.id}))))
 }
 async function detailsPanel(task){
-  const data=view==='demo'?{...board.tasks.find(t=>t.id===task),goal:translate('preview'),criteria:[],timeline:[],reviews:[],evidence:[]}:await request('details',{task,view})
+  const data=await request('details',{task})
   if(task!==selectedTask || opened!=='details')return
   const overview=block(data.id+' · '+translate(data.status))
   overview.append(element('p',data.goal),element('code',data.head || data.base || data.project))
@@ -781,7 +728,7 @@ async function detailsPanel(task){
     overview.append(element('h3',translate('criteria')))
     for(const line of data.criteria)overview.append(element('p',line))
   }
-  if(state.managed && isLive() && state.stage==='installed'){
+  if(state.managed && bridge && state.stage==='installed'){
     const actions=block('executor')
     const run=field(actions,'runId')
     const options=['gate']
@@ -847,8 +794,6 @@ $('#filter').onchange=()=>{
   generation++;queues.clear();$('#overlay').replaceChildren()
   if(board)render({...board,baseline:false,events:[]},true)
 }
-$('#demo').onclick=()=>switchView(view==='demo'?'live':'demo')
-$('#mode').onclick=()=>switchView(view==='lab'?'live':'lab')
 if(bridge){
   const link=$('.footer a')
   const hint=button('snapshot',()=>openDrawer('snapshot'))
