@@ -55,7 +55,8 @@ def build(item):
     git(repo,'worktree','add','-q','-b',branch(item),str(workspace),item['base'])
     target = source(item)
     previous=rows("SELECT reason,evidence FROM task_events WHERE task=? AND status='NEEDS_CHANGES' ORDER BY version DESC LIMIT 1",t)
-    packet = dict(project_baseline=context(p)['baseline'],contract=c,base=target.read_text() if target.exists() else '',previous=previous)
+    packet = dict(project_baseline=context(p)['baseline'],base_revision=item['base'],contract=c,
+                  base=target.read_text() if target.exists() else '',previous=previous)
     if item['attempt']>1:
         previous = dict(item,attempt=item['attempt']-1)
         if source(previous).is_file():
@@ -83,7 +84,8 @@ def review(item):
     execution_guard(item)
     path=scope(item)
     t,p=item['id'],item['project']
-    packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),revision=item['head'],source=path.read_text(),
+    packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),
+                base_revision=item['base'],revision=item['head'],source=path.read_text(),
                 diff=git(location(item),'diff',item['base'],'HEAD'),principles=(ROOT/'brain/principles/CORE.md').read_text())
     answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t)
     data=structured(answer)
@@ -135,7 +137,7 @@ def verify(item,explore=False):
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
         if current['status']=='READY_FOR_HANDOFF' and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
-    if ui and result['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
+    if result['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
         handoff(t)
     return dict(id=eid,**result)
 
