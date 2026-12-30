@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 def exercise(root, strategy):
     from adapters import bridge, orca_projects as host
-    from core import config, git, meta, read, save, task, transaction
+    from core import config, git, meta, read, rows, save, task, transaction
     from library import operate as library
     import lifecycle
     from lifecycle import operate
@@ -69,8 +69,8 @@ def exercise(root, strategy):
     branch = 'feature/flow'
     source.mkdir()
     git(source, 'init', '-q', '-b', 'trunk')
-    (source/'cli.py').write_text('print(1)\n')
-    git(source, 'add', 'cli.py')
+    (source/'.gitignore').write_text('local.txt\n')
+    git(source, 'add', '.gitignore')
     git(source, 'commit', '-qm', 'Start')
     git(source, 'clone', '--bare', '.', str(bare))
     git(source, 'remote', 'add', 'origin', str(bare))
@@ -78,7 +78,9 @@ def exercise(root, strategy):
     git(source, 'branch', '--set-upstream-to=origin/trunk')
     engine('import', project=project, path=str(source))
     clone = live/'examples'/project
-    git(source, 'commit', '--allow-empty', '-qm', 'Advance')
+    (source/'local.txt').write_text('tracked')
+    git(source, 'add', '-f', 'local.txt')
+    git(source, 'commit', '-qm', 'Advance')
     base = git(source, 'rev-parse', 'HEAD')
     git(source, 'push', 'origin', 'trunk')
     cases = [dict(check='positive', args=['valid'], exit=0, stdout=''),
@@ -91,8 +93,42 @@ def exercise(root, strategy):
                     acceptance_criteria=['Persist'], cases=cases,
                     budget=dict(max_attempts=2, max_minutes=15, max_changed_lines=30))
     refused(lambda: enqueue(contract), 'baselineChanged')
+
+    def conflict(operation, target, filename):
+        (target/'.git/info/exclude').write_text(filename + chr(10))
+
+        def position():
+            return (git(target, 'show-ref'), git(target, 'write-tree'), git(target, 'rev-parse', 'HEAD'))
+
+        def inject(path, *args):
+            if path == target and args[0] in ('apply', 'read-tree', 'merge'):
+                assert not file.exists()
+                file.write_bytes(b'concurrent local writer')
+            return git(path, *args)
+
+        file = target/filename
+        before = position()
+        with patch.object(lifecycle, 'git', inject):
+            refused(operation, 'Git apply')
+        assert position() == before and file.read_bytes() == b'concurrent local writer'
+        file.unlink()
+
+    conflict(lambda: operate('refresh', dict(project=project, path=str(source))), clone, 'local.txt')
     engine('import', project=project, path=str(source))
     assert enqueue(contract)['base'] == base
+    def revision(version, body):
+        path = root/'history'
+        path.mkdir(exist_ok=True)
+        lines = ['---', 'name: history', 'version: '+version, 'description: regression', 'license: MIT', '---', body]
+        (path/'SKILL.md').write_text(chr(10).join(lines))
+        entry = library('preview', dict(path=str(path), name='history'))
+        return library('install', dict(path=str(path), name='history', previous=entry['previous'],
+                       reviewed=True, roles=['builder'], trigger='history only', sha256=entry['sha256']))
+
+    original = revision('1', 'first')
+    revision('2', 'second')
+    refused(lambda: revision('1', 'replaced'), 'libraryConflict')
+    assert revision('1', 'first') == original
     for name, role, trigger, marker in [('fixed', 'builder', '单文件源码', 'TEMPLATE_ONLY'),
                                         ('selected', 'reviewer', 'persist', 'USER_GOAL')]:
         path = root/name
@@ -168,6 +204,30 @@ def exercise(root, strategy):
     assert pending['operation'] == 'reconfirm' and act('sync') == pending
     assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
     approve(pending)
+    record = meta(project)/'tasks'/(task_id+'.ade.json')
+
+    def no_success():
+        assert 'synced' not in read(record)
+        assert not rows("SELECT id FROM audit_logs WHERE action='ade.sync'")
+        assert not rows("SELECT id FROM decisions WHERE target LIKE 'record-merge:%'")
+
+    def drift(target, key):
+        def changing_git(path, *args):
+            output = git(path, *args)
+            if path == target and args[0] == 'fetch':
+                proof[key] = [proof[key][0] + 1]
+            return output
+        with patch.object(lifecycle, 'git', changing_git):
+            refused(lambda: act('sync'), 'staleReview')
+        no_success()
+        assert git(target, 'rev-parse', 'HEAD') == base
+        renewed = act('sync')
+        assert renewed['operation'] == 'reconfirm'
+        approve(renewed)
+
+    drift(source, 'checks')
+    conflict(lambda: act('sync'), source, 'cli.py')
+    no_success()
     # Switch to another branch pointing at the exact same object after fetch.
     for target in [source, clone]:
         def switching_git(path, *args):
@@ -180,6 +240,13 @@ def exercise(root, strategy):
         assert git(target, 'rev-parse', 'parallel') == git(target, 'rev-parse', 'trunk') == base
         assert 'synced' not in read(meta(project)/'tasks'/(task_id+'.ade.json'))
         git(target, 'switch', 'trunk')
+    drift(clone, 'reviewIds')
+    assert git(source, 'rev-parse', 'HEAD') == commit
+    partial = rows("SELECT details FROM audit_logs WHERE action='ade.sync-partial'")
+    positions = json.loads(partial[-1]['details'])['positions']
+    assert positions['primary']['actual'] == commit and positions['managed']['actual'] == base
+    conflict(lambda: act('sync'), clone, 'cli.py')
+    no_success()
     synced = act('sync')
     approve(synced['recordApproval'])
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
@@ -236,6 +303,35 @@ def exercise(root, strategy):
     assert work.exists() and git(work, 'rev-parse', 'HEAD') == head
     engine('import', project=project, path=str(source))
     assert enqueue(dict(contract, id='CHECK-005'))['base'] == git(source, 'rev-parse', 'HEAD')
+    task_id = 'CHECK-005'
+    branch = 'feature/empty'
+    with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
+        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+    if strategy == 'squash':
+        with patch.object(host, 'orca', side_effect=host.CreatePending('a'*36)):
+            refused(lambda: act('create'), 'creationUncertain')
+    git(source, 'commit', '--allow-empty', '-qm', 'New baseline')
+    git(source, 'push', 'origin', 'trunk')
+    if strategy == 'squash':
+        with patch.object(host, 'orca', side_effect=host.CreatePending(None)) as replay:
+            refused(lambda: act('withdraw'), 'creationUncertain')
+            assert replay.call_args.args[-2:] == ('--retry-request', 'a'*36)
+        with patch.object(host, 'orca', side_effect=host.CreateStopped('createStopped')):
+            pending = act('withdraw')
+    else:
+        pending = engine('ade', name='withdraw', contract=dict(task=task_id))
+    assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
+    approve(pending)
+    git(source, 'commit', '--allow-empty', '-qm', 'Another advance')
+    git(source, 'push', 'origin', 'trunk')
+    replacement = operate('withdraw', dict(task=task_id))
+    assert replacement['digest'] != pending['digest']
+    approve(replacement)
+    assert act('withdraw')['released'] and act('withdraw')['released']
+    assert task(task_id)['status'] == 'CANCELLED'
+    engine('import', project=project, path=str(source))
+    assert enqueue(dict(contract, id='CHECK-006'))['base'] == git(source, 'rev-parse', 'HEAD')
+    assert not rows("SELECT id FROM decisions WHERE task='CHECK-006'")
 
 
 def engine(action, **kwargs):

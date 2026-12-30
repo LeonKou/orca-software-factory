@@ -20,7 +20,7 @@ def phase(status):
     return next((name for name,states in LANES.items() if status in states),'暂停、阻塞或取消')
 
 
-def binding(item,report,db):
+def binding(item,report,db,state=None):
     t=item['id']
     require(item['status']=='READY_FOR_HANDOFF' and report['result']=='PASS','需先通过交接门禁')
     repo=project(item['project'],db)['root']
@@ -34,8 +34,9 @@ def binding(item,report,db):
     scope=[item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence]
     managed=meta(item['project'])/'tasks'/(t+'.ade.json')
     require(managed.resolve()==managed,'projectPath')
-    if managed.exists():
-        state=read(managed)
+    if state is not None or managed.exists():
+        if state is None:
+            state=read(managed)
         require(state.get('merged') and state.get('checks') and not state.get('released'),'mergeMissing')
         require(state.get('primaryInstance'),'staleReview')
         require(ref=='refs/heads/'+state['default'] and git(repo,'rev-parse',ref)==state['merged']['commit'],'upstreamChanged')
@@ -97,10 +98,14 @@ def current_binding(item,db):
 def request_record(t):
     with transaction() as db:
         item=task(t,db)
-        _,target,summary=current_binding(item,db)
-        args=(db,item['project'],t,'policy',target,summary)
-        did=approval_id(*args) or request(*args,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
-        return dict(decision=did,target=target,digest=summary)
+        return request_bound(db,item,current_binding(item,db))
+
+
+def request_bound(db,item,bound):
+    _,target,summary=bound
+    args=(db,item['project'],item['id'],'policy',target,summary)
+    did=approval_id(*args) or request(*args,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
+    return dict(decision=did,target=target,digest=summary)
 
 
 def record_merge(t,commit):

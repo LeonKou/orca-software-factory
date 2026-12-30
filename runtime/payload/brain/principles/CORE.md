@@ -9,8 +9,8 @@
 7. Keep the original Git repository independent. Export a patch, verification records and rollback baseline. Verify the approved merge and both parents before closing the task.
 
 <!-- factory-practice -->
-96dd27a9a3abf22140eb4f4ce428994bcc2ac1bed508295b4671647c9a8ece8b
-## ADE 协作规范 · 2026.12.30.2
+b945c8734c887c1d589a42d78631db0facfc467119beb7292eaec358cf648a5a
+## ADE 协作规范 · 2026.12.30.3
 
 正式项目由当前 ADE 管理。派工或恢复先核实主机、项目登记、远端身份、真实默认分支、现有工作树与任务占用。复用匹配项，同名异源暂停。项目根目录读取目标主机配置。按项目和版本或任务归档。
 
@@ -21,4 +21,6 @@
 确认合并或获准放弃、归档和依赖解除后预览清理。保护主检出、受保护分支、他人资源、锁定或活动工作树、脏文件和未推送内容。工作树、本地分支、远端分支分别核验，远端删除单独授权。能力不足报告具体差异。
 
 纠正、缺陷和复盘须判断跨角色、跨项目和新装影响。通用方法同轮回写仓库规范和当前环境，按决策、执行、审查、交付职责同步。保留本地定制和权限。用原例、反例、新装、升级、重试和回退验证。分别记录本地、分支、合并、发布和安装状态。
+
+跨系统写入时，每步复核目标和最新授权证据。由写操作保护并发改动。中断后按实际完成位置对账，分清未发出、结果未知、部分完成和已完成。
 <!-- /factory-practice -->

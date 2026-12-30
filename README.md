@@ -55,7 +55,9 @@ Open **Import project → Project worktrees** to discover the local Orca roots. 
 
 Use **Import or refresh** with the same project ID and path to fast-forward an idle, clean copy on the same branch. Complete open workflows and finish or cancel outstanding tasks before advancing the baseline. For a cancelled or failed task, **Release claim and keep files** requests approval to release its claim and retain the worktree and branches. Repeat the operation after approval. Active work, dependents and unpublished changes block release.
 
-If the default branch advances before the PR merges, update the primary checkout and choose **Withdraw unmerged handoff**. Confirm the exact task in Decisions and repeat the operation. The factory retains the old branch, approval history and evidence. Refresh the project and freeze a new task ID against the new base. If a create request is still unresolved, retry to reconcile the original request or its worktree. An unknown host outcome keeps the reservation until the host can account for it.
+If the default branch advances before the PR merges, update the primary checkout and choose **Withdraw unmerged handoff** in task details. For a local task with no linked worktree, the task ID is sufficient. Confirm the old and new revisions and the candidate evidence in Decisions, then repeat the operation. Refresh the project and freeze a new task ID against the new base. A stopped creation request requires a vacancy check. An unresolved request keeps its reservation until the host can account for the original request or worktree.
+
+If **Sync** stops, check **History** for the actual branch positions in `ade.sync-partial`. Resolve file conflicts locally. Retry **Sync** to recheck the hosted reviews, checks and local evidence. Approve the updated evidence if prompted before continuing to registration.
 
 A failed check after sync puts the task in **Post-merge recheck failed**. Retry the failed review or verification, then sync again to renew the evidence and request registration. To start separate repair work instead, obtain owner approval under **Release claim and keep files**. The factory keeps the merge facts, cancels the old registration and releases the claim. Freeze a new repair task on the current baseline.
 
@@ -69,7 +71,9 @@ The same commands are available from the managed live directory. Run `./ai-org c
 
 使用相同项目编号和路径点击 **导入或刷新**，可快进同分支的干净托管副本。先完成进行中的工作流，并完成或取消在途任务。取消或失败后可申请放弃认领，审批后重复操作，保留工作树与分支。占用、依赖或未推送改动都会阻止释放。
 
-PR 合并前主干先行时，先同步主检出，再选 **撤回未合并交接**。核对并批准后重复操作，保留原分支、审批历史与工件。刷新项目，以新编号重新冻结合同和验收。建树请求未决时，重试会核对原请求或迟到的工作树。宿主无法确认请求结果时保留认领。
+PR 合并前主干先行时，先同步主检出，再从任务详情选 **撤回未合并交接**。尚未关联工作树的本地任务只需任务编号。在决策中心核对新旧基线、候选和工件，批准后重复操作。刷新项目，以新编号重新冻结合同和验收。建树已明确终止时先核实分支与工作树空缺。结果未知时保留认领，重试核对原请求或迟到实例。
+
+同步中断后，在操作历史的 `ade.sync-partial` 中核对各分支实际位置。遇到文件冲突请先保全本地内容，再重试同步。系统会复核托管评审、检查和交接工件，证据变更后按提示补确认，再单独审批登记。
 
 出现 **合并后复核失败** 时，重跑失败的审查或验收，再同步补确认并单独审批登记。需要另建修复任务时，经批准执行 **解除认领并保留文件**，保留合并事实和审批链，在最新基线上冻结修复任务。
 

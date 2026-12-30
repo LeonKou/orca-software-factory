@@ -856,6 +856,7 @@ async function detailsPanel(task){
     if(data.status==='READY_FOR_HANDOFF')options.push('review','verify','explore','handoff','merge-request')
     row(actions,...options.map(key=>button(key,()=>act(key,{task,run:run.value.trim()}))))
     if(data.status==='READY_FOR_HANDOFF'){
+      actions.append(button('ade_withdraw',()=>act('ade',{name:'withdraw',contract:{task}})))
       const commit=field(actions,'Git SHA')
       actions.append(button('record-merge',()=>act('record-merge',{task,commit:commit.value.trim()})))
     }
