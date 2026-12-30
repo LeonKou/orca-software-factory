@@ -2,7 +2,7 @@ import json
 import re
 import time
 from pathlib import Path
-from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
+from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, refresh_intent, require, rows, save, scope_path, task, transaction, uid
 from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 
@@ -115,7 +115,7 @@ def enqueue(c):
             origin=git(root,'config','--local','--default','','--get','factory.source')
             if origin:
                 branch=git(root,'branch','--show-current')
-                require(Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
+                require(not refresh_intent(p,db) and Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
                         and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()

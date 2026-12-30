@@ -67,7 +67,7 @@ def git_proof(repo,item,commit,state):
 
 def registration(item,db,commit=None):
     from adapters import orca_projects as host
-    from lifecycle import checks_changed, target_identity, verify_merge_base, verify_upstream
+    from lifecycle import checks_changed, final_targets, target_identity, verify_merge_base, verify_upstream
     state=managed_state(item,db)
     repo=project(item['project'],db)['root']
     head=git(repo,'rev-parse','HEAD')
@@ -82,17 +82,15 @@ def registration(item,db,commit=None):
         require(git(repo,'symbolic-ref','HEAD')=='refs/heads/'+state['default'] and
                 git(repo,'rev-parse','HEAD')==state['merged']['commit'],'upstreamChanged')
         proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
-        # A hosted review may take longer than a checkout or ownership change.
-        current=target_identity(state)
         verify_upstream(state,state['synced'])
         require(proof['merge']==head and proof['base']==state['checks']['base'] and
                 proof['reviewers'] and not checks_changed(state,proof),'staleReview')
+        # The upstream observation can itself outlive a workspace claim.
+        final_targets(state,writing=bool(commit))
         root=Path(state['path'])
         require(git(root,'rev-parse','@{upstream}')==state['synced'],'upstreamChanged')
         git(root,'merge-base','--is-ancestor',head,state['synced'])
         verify_merge_base(root,state,proof,state['synced'])
-        if commit:
-            require(not any(tree['occupied'] for tree in current),'treeBusy')
     parents=tree=None
     if commit or head!=item['base']:
         parents,tree=git_proof(repo,item,head,state)

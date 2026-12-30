@@ -153,6 +153,13 @@ def task(t,db=None):
     return one('SELECT * FROM tasks WHERE id=?',t,db=db)
 
 
+def refresh_intent(p,db):
+    recent=rows("""SELECT action,details FROM audit_logs WHERE project=?
+        AND action IN ('ade.refresh-intent','ade.refresh') ORDER BY id DESC LIMIT 1""",p,db=db)
+    if recent and recent[0]['action']=='ade.refresh-intent':
+        return json.loads(recent[0]['details'])
+
+
 def managed_state(item,db=None):
     # A partial observation records Git positions, never an approved handoff.
     records=rows("""SELECT details FROM audit_logs WHERE project=? AND task=?

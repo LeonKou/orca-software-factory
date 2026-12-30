@@ -125,6 +125,27 @@ def exercise(root, strategy):
         file.unlink()
 
     conflict(lambda: operate('refresh', dict(project=project, path=str(source))), clone, 'local.txt')
+    # A manual fast-forward cannot complete the interrupted import's intent.
+    original = git(clone, 'rev-parse', 'HEAD')
+    git(clone, 'merge', '--ff-only', base)
+    refused(lambda: operate('refresh', dict(project=project, path=str(source))), 'receipt mismatch')
+    git(clone, 'switch', '-qc', 'saved-manual')
+    git(clone, 'branch', '-f', 'trunk', original)
+    git(clone, 'switch', 'trunk')
+    advance = lifecycle.fast_forward
+    def interrupt_refresh(*args):
+        advance(*args)
+        raise InterruptedError('after Git commit')
+    with patch.object(lifecycle, 'fast_forward', interrupt_refresh):
+        try:
+            operate('refresh', dict(project=project, path=str(source)))
+        except InterruptedError:
+            assert git(clone, 'rev-parse', 'HEAD') == base
+        else:
+            raise AssertionError('Missing interruption')
+    refused(lambda: enqueue(contract), 'baselineChanged')
+    recovered = engine('import', project=project, path=str(source))['revision']
+    assert recovered['previous'] == original and recovered['base'] == base
     engine('import', project=project, path=str(source))
     assert enqueue(contract)['base'] == base
     def revision(version, body):
@@ -550,10 +571,30 @@ def exercise(root, strategy):
     refused(lambda: decide(current['decision']), 'registryConflict')
     trees[1]['id'] = original_id
     # A historical merged PR alone cannot authorize a withdrawn merge.
+    def during_tip(call, field, value, reason, hit=1):
+        before = trees[-1][field]
+        replies = []
+        def changed(repo, path):
+            reply = remote(repo, path)
+            if path.endswith('/trunk'):
+                replies.append(path)
+                if len(replies) == hit:
+                    trees[-1][field] = value
+            return reply
+        with patch.object(host, 'github', changed):
+            refused(call, reason)
+        assert len(replies) == hit and trees[-1][field] == value
+        trees[-1][field] = before
+
+    during_tip(lambda: decide(current['decision']), 'comment', 'another owner', 'registryConflict')
     git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
     refused(lambda: decide(current['decision']), 'baselineChanged')
     git(bare, 'update-ref', 'refs/heads/trunk', commit, base)
     assert decide(current['decision']) == 'APPROVED'
+    for field, value, reason in [('instance', 'replacement', 'registryConflict'),
+                                 ('occupied', True, 'treeBusy'), ('children', ['dependent'], 'treeBusy')]:
+        during_tip(lambda: record_merge(task_id, commit), field, value, reason)
+        assert not rows("SELECT id FROM task_events WHERE status='DONE' AND task=?", task_id)
     with patch.object(host, 'default_branch', return_value='stable'):
         refused(lambda: record_merge(task_id, commit), 'upstreamChanged')
     git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
@@ -610,6 +651,8 @@ def exercise(root, strategy):
     git(source, 'push', 'origin', 'trunk')
     assert act('sync')['synced'] == git(source, 'rev-parse', 'HEAD')
     approve(act('archive'))
+    during_tip(lambda: act('archive'), 'occupied', True, 'treeBusy', hit=4)
+    assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.archive'", task_id)
     assert act('archive')['archived']
 
     # A separate ready task may be superseded only after rechecking the PR.
@@ -678,6 +721,60 @@ def exercise(root, strategy):
     engine('import', project=project, path=str(source))
     assert enqueue(dict(contract, id='CHECK-006'))['base'] == git(source, 'rev-parse', 'HEAD')
     assert not rows("SELECT id FROM decisions WHERE task='CHECK-006'")
+
+    task_id, branch, work = 'CHECK-006', 'feature/cleanup', root/'cleanup'
+    with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
+        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+    act('create')
+    act('prepare')
+    git(work, 'push', '-u', 'origin', branch)
+    head, base = task(task_id)['head'], task(task_id)['base']
+    proof.update(head=head, base=base, merge=None)
+    act('submit')
+    act('review', pr=7)
+    approve(act('merge'))
+    act('merge')
+    parents = ['-p', base] if strategy == 'squash' else ['-p', base, '-p', head]
+    commit = git(work, 'commit-tree', head+'^{tree}', *parents, '-m', 'Merged')
+    git(work, 'push', 'origin', commit+':trunk')
+    proof['merge'] = commit
+    approve(act('sync')['recordApproval'])
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    approve(act('archive'))
+    act('archive')
+    token = act('preview')['preview']
+    def remove():
+        return act('remove', preview=token)
+    local = remove()
+    other = act('remote-delete', preview=token)['decision']
+    if strategy == 'squash':
+        with transaction() as db:
+            db.execute("UPDATE decisions SET status='DEFERRED' WHERE id=?", (other,))
+    assert decide(local['decision']) == 'APPROVED'
+    calls = []
+    def remove_tree(*args):
+        calls.append(args)
+        assert args == ('worktree', 'rm', '--worktree', 'identity:wt2:local:instance-cleanup')
+        git(source, 'worktree', 'remove', str(work))
+        trees.pop()
+        if strategy == 'squash':
+            raise InterruptedError('lost reply')
+        return dict(branchDeleted=False)
+    with patch.object(host, 'supports_keep_branch', return_value=True), patch.object(host, 'orca', remove_tree):
+        for key, value, reason in [('comment', 'another claim', 'registryConflict'), ('children', ['child'], 'treeBusy'),
+                                   ('instance', 'replacement', 'registryConflict'), ('occupied', True, 'treeBusy')]:
+            during_tip(remove, key, value, reason, hit=4)
+            assert not calls and work.exists()
+            assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
+        try:
+            remove()
+        except InterruptedError:
+            assert strategy == 'squash'
+        assert remove()['removed'] and len(calls) == 1
+    assert git(source, 'rev-parse', branch) == git(bare, 'rev-parse', branch) == head
+    assert rows('SELECT status FROM decisions WHERE id=?', other)[0]['status'] == 'SUPERSEDED'
+    assert not (live/'decision-center/pending'/(other+'.json')).exists()
+    refused(lambda: decide(other), '决策已处理')
 
 
 def engine(action, **kwargs):

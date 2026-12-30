@@ -4,7 +4,7 @@ import stat
 import re
 import sys
 import time
-from core import ROOT, audit, clean, config, digest, encode, meta, one, project, read, require, rows, save, task, transaction, uid
+from core import ROOT, audit, clean, config, digest, encode, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid
 
 
 RISK={'production':'生产|部署|production|deploy','payment':'支付|资金|payment|billing','auth':'认证|登录|鉴权|login|auth|密码','permissions':'权限|permission|提权','migration':'迁移|迁库|migration|drop table','sensitive':'敏感|隐私|个人数据|凭据|凭证|secret','external':'对外|发送邮件|远程|推送|publish|remote|push|send mail','cost':'付费|购买|高成本|购买服务','policy':'门禁|组织规则|核心策略','dependency':'升级依赖|新增依赖|install dependency'}
@@ -47,6 +47,9 @@ def reconcile_pending(p,t):
             item=task(t,db)
             if item['project']==p and item['status']!='READY_FOR_HANDOFF':
                 supersede_handoff(db,item,publish=False,retain_done=True)
+                if item['status']=='DONE' and managed_state(item,db).get('removed'):
+                    from lifecycle import retire_cleanup
+                    retire_cleanup(db,item,publish=False)
         records={row['id']:row for row in rows('SELECT id,status,details FROM decisions WHERE project IS ? AND task IS ?',p,t,db=db)}
         pending={did:json.loads(row['details']) for did,row in records.items() if row['status'] in ('PENDING','DEFERRED')}
         for path in folder.glob('D-*.json'):
@@ -149,7 +152,6 @@ def decide(did,action,minutes,conditions):
                 require(item['status']=='READY_FOR_HANDOFF','staleReview')
                 _,target,summary=current_binding(item,db)
             elif cleanup:
-                from core import managed_state
                 from lifecycle import cleanup_scope
                 saved=managed_state(item,db)
                 operation=info['target'].split(':')[1]

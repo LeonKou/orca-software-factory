@@ -105,6 +105,11 @@ def registration(path,allow_add=False):
     return matching[0]
 
 
+def instance_selector(instance):
+    require(isinstance(instance,str) and re.fullmatch(r'[A-Za-z0-9_-]+',instance),'hostScope')
+    return 'identity:wt2:local:'+instance
+
+
 def worktrees(repo_id):
     data=orca('worktree','list','--repo','id:'+repo_id,'--limit','500')
     status=orca('worktree','ps','--limit','500')
@@ -112,13 +117,22 @@ def worktrees(repo_id):
     for group in (data,status,agents):
         require(not group.get('truncated') and 'local' in group['hostScope']['hostIds'],'hostScope')
     rows=[]
+    identities=set()
     for tree in data['worktrees']:
         if tree['hostId']!='local' or tree['repoId']!=repo_id:
             continue
-        ps=[w for w in status['worktrees'] if w['worktreeId']==tree['id'] and w['path']==tree['path'] and w['branch']==tree['branch']]
-        require(len(ps)==1 and ps[0].get('worktreeInstanceId')==tree['instanceId'],'hostScope')
+        identity=tree.get('identity')
+        if identity is not None:
+            require(identity.get('executionHostId')=='local' and identity.get('instanceId')==tree['instanceId'] and
+                    'identity:'+identity['key']==instance_selector(tree['instanceId']),'hostScope')
+        for key in ('id','path','instanceId'):
+            require(tree[key] and (key,tree[key]) not in identities,'hostScope')
+            identities.add((key,tree[key]))
+        ps=[w for w in status['worktrees'] if w['worktreeId']==tree['id']]
+        require(len(ps)==1 and ps[0].get('worktreeInstanceId')==tree['instanceId'] and
+                ps[0]['path']==tree['path'] and ps[0]['branch']==tree['branch'],'hostScope')
         row=ps[0]
-        active=any(a['worktreeId']==tree['id'] and a['state']!='done' for a in agents['agents'])
+        active=bool(row['agents']) or any(a['worktreeId']==tree['id'] and a['state']!='done' for a in agents['agents'])
         occupied=bool(row['agents'] or active or row['isActive'] or row['liveTerminalCount'] or
                       row['unverifiableTerminalCount'] or row['hasAttachedPty'])
         rows.append(dict(id=tree['id'],instance=tree['instanceId'],path=tree['path'],branch=tree['branch'].removeprefix('refs/heads/'),
