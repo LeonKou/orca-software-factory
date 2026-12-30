@@ -2,6 +2,8 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import * as main from './worker.mjs'
 
 test('refuses an uninstalled profile, separates host-owned data and detects unsupported hosts', () => {
@@ -28,6 +30,31 @@ test('requires confirmation and persists only a supported locale', async () => {
     await assert.rejects(worker.request('factory.action',{action:'dispatch',confirmed:true,task:'BAD'}))
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('initializes from shipped files in an empty data directory without fetching tools', async () => {
+  if (process.platform !== 'linux' || process.arch !== 'x64') return
+  const temporary = await mkdtemp(join(tmpdir(),'factory-cold-'))
+  const base = join(temporary,'plugins-data','local.software-factory','factory')
+  const engine = fileURLToPath(new URL('./engine.py',import.meta.url))
+  const invoke = action => {
+    const output = execFileSync('/usr/bin/python3',['-I','-B',engine,base],{
+      cwd:base,encoding:'utf8',input:JSON.stringify({action}),
+      env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TMPDIR:base,HOME:temporary}
+    })
+    return JSON.parse(output.trim().split('\n').at(-1)).result
+  }
+  try {
+    await mkdir(base,{recursive:true,mode:0o700})
+    const first=invoke('install')
+    assert.equal(first.health,'PASS')
+    assert.deepEqual([first.roles,first.changed,first.commands,first.workflows,first.tools],[12,12,59,15,0])
+    assert.deepEqual(invoke('board').tasks,[])
+    assert.equal(invoke('install').changed,0)
+    assert.equal(invoke('board').registered,0)
+  } finally {
+    await rm(temporary,{recursive:true,force:true})
   }
 })
 

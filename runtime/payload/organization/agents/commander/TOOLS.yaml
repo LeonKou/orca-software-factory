@@ -1,0 +1,35 @@
+{
+  "id": "commander",
+  "model": "REASONING_HIGH",
+  "allowed": [
+    "packet.read",
+    "response.write"
+  ],
+  "read_scope": "current project + approved common context",
+  "write_scope": "role response only",
+  "forbidden": [
+    "direct shell",
+    "publish",
+    "approve",
+    "other project",
+    "modify policy"
+  ],
+  "skill": "factory-commander",
+  "on_demand": [
+    "org-init",
+    "org-doctor",
+    "org-status",
+    "agents",
+    "skills",
+    "budget",
+    "stop",
+    "resume",
+    "intent",
+    "dispatch",
+    "autopilot",
+    "night-shift",
+    "morning-report",
+    "daily-report",
+    "weekly-report"
+  ]
+}

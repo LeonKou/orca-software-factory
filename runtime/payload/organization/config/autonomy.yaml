@@ -1,0 +1,14 @@
+{
+  "level": 1,
+  "night_shift": {
+    "enabled": false,
+    "start": "23:00",
+    "stop_dispatch": "06:30",
+    "hard_stop": "07:00",
+    "timezone": "Asia/Shanghai",
+    "allowed_risk": [
+      "low"
+    ]
+  },
+  "external_delivery": false
+}

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory · 软件工厂",
-  "version": "2.0.0",
-  "description": "Managed factory setup, live task board and gated delivery. Local Linux x64 engine. Requires the verified P3 component. Demo at leonkou.github.io/orca-software-factory/",
+  "version": "2.1.0",
+  "description": "Built-in Linux factory, 12 bot skills, live task board and gated delivery. 软件工厂 · 内置运行时、十二角色、实时看板与交付门禁。",
   "repository": "https://github.com/LeonKou/orca-software-factory",
   "license": "MIT",
   "engines": {

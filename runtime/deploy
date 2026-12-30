@@ -1,0 +1,314 @@
+#!/usr/bin/python3 -B
+"""Prepare a verified sibling, then exchange it with live in one filesystem operation."""
+import argparse
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+KIT=Path(__file__).resolve().parent
+PAYLOAD=KIT/'payload'
+MARK='factory-portable-v1'
+os.umask(0o077)
+
+
+def need(ok,why):
+    if not ok:
+        raise ValueError(why)
+
+
+def digest(path):
+    h=hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(2**20),b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def write(path,data):
+    temp=path.with_suffix('.'+uuid.uuid4().hex)
+    temp.write_text(json.dumps(data,indent=2,ensure_ascii=False)+'\n')
+    temp.replace(path)
+
+
+def manifest(root):
+    paths={}
+    for path in sorted(root.rglob('*')):
+        need(not path.is_symlink(),'拒绝链接 '+str(path))
+        if not path.is_dir():
+            need(path.is_file() and path.stat().st_nlink==1,'拒绝非独立文件 '+str(path))
+            paths[str(path.relative_to(root))]=digest(path)
+    return paths
+
+
+def check_files(root,entries):
+    for name,sha in entries.items():
+        path=root/name
+        need(root in path.resolve().parents and path.resolve()==path and path.is_file() and digest(path)==sha,'文件缺失或摘要不符 '+name)
+
+
+def execute(*args):
+    result=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=45)
+    need(result.returncode==0,str(args[0])+': '+(result.stderr or result.stdout)[:300])
+    return result.stdout.strip()
+
+
+def probe(root):
+    need(platform.system()=='Linux' and platform.machine()=='x86_64','platform')
+    need(sys.version_info>=(3,9),'dependency:Python 3.9+')
+    ZoneInfo('Asia/Shanghai')
+    with sqlite3.connect(':memory:') as db:
+        need(db.execute("SELECT json_extract('[1]', '$[0]')").fetchone()==(1,),'dependency:SQLite JSON1')
+    found=dict(python=platform.python_version(),sqlite=sqlite3.sqlite_version,glibc=platform.libc_ver()[1])
+    for name in ('git','node','bwrap'):
+        try:
+            found[name]=execute('/usr/bin/'+name,'--version').split()[-1]
+        except (ValueError,OSError,subprocess.TimeoutExpired):
+            found[name]=None
+    return dict(host=found,package=read(root/'dependencies.lock.json')['release'])
+
+
+def validate_database(root,quiescent=True):
+    dbpath=root/'data/org.db'
+    need(dbpath.is_file(),'无数据库')
+    with sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True) as db:
+        need(db.execute('PRAGMA integrity_check').fetchall()==[('ok',)] and not db.execute('PRAGMA foreign_key_check').fetchall(),'数据库完整性失败')
+        if quiescent:
+            need(db.execute('SELECT stopped FROM organizations').fetchall()==[(1,)],'先执行 live/ai-org stop')
+            for table in ['task_locks',"agent_instances WHERE state='RUNNING'"]:
+                need(not db.execute('SELECT 1 FROM '+table).fetchone(),'存在活动租约或调用')
+        need(db.execute('SELECT count(*) FROM agents').fetchone()==(12,),'角色数错误')
+
+
+def exchange(a,b):
+    libc=ctypes.CDLL(None,use_errno=True)
+    need(hasattr(libc,'renameat2'),'dependency:renameat2')
+    rc=libc.renameat2(-100,os.fsencode(a),-100,os.fsencode(b),2)
+    if rc:
+        raise OSError(ctypes.get_errno(),'文件系统不支持目录原子交换')
+
+
+def cold_check(live):
+    # Parent holds exclusive lock. Run runtime checks directly in a fresh process.
+    code="""import sys,json
+from pathlib import Path
+root=Path(sys.argv[1])
+sys.path.insert(0,str(root/'organization/runtime'))
+from core import rows,require
+from capabilities import self_test
+from orchestrator.pipeline import gates
+from reporting import status
+self_test()
+status()
+for item in rows("SELECT id FROM tasks WHERE status='READY_FOR_HANDOFF'"):
+    report=gates(item['id'])
+    require(report['result']=='PASS',str(report.get('reason')))
+"""
+    execute('/usr/bin/python3','-I','-B','-c',code,live)
+
+
+def snapshot(site,live,name):
+    need(name and re.fullmatch('[A-Za-z0-9_-]{1,64}',name),'需要简单快照名')
+    dest=site/'snapshots'/name
+    need(dest.parent.resolve()==dest.parent and not dest.is_symlink(),'快照目录无效')
+    return dest
+
+
+def backup(site,live,name):
+    validate_database(live)
+    dest=snapshot(site,live,name)
+    dest.parent.mkdir(exist_ok=True)
+    if dest.exists():
+        need(read(dest/'hashes.json')==manifest(dest/'tree')==manifest(live),'同名快照内容变化')
+        return
+    with tempfile.TemporaryDirectory(dir=site) as tmp:
+        stage=Path(tmp)/'new'
+        # A stopped SQLite WAL and both sidecars travel together under the CLI lock.
+        hashes=manifest(live)
+        shutil.copytree(live,stage/'tree')
+        need(manifest(stage/'tree')==hashes,'复制期间文件变化')
+        write(stage/'hashes.json',hashes)
+        write(stage/'origin.json',str(live))
+        stage.rename(dest)
+
+
+def activate(site,live,stage):
+    if not live.exists():
+        stage.rename(live)
+        try:
+            cold_check(live)
+        except BaseException:
+            live.rename(stage)
+            raise
+        return
+    old=site/'retained'
+    need(old.resolve()==old,'留档路径无效')
+    old.mkdir(exist_ok=True)
+    exchange(live,stage)
+    try:
+        cold_check(live)
+    except BaseException:
+        exchange(live,stage)
+        raise
+    try:
+        stage.rename(old/uuid.uuid4().hex)
+    except BaseException:
+        exchange(live,stage)
+        raise
+
+
+def stage_skills(site,live):
+    # Only this managed staging area is writable; never follow an operator-supplied Bot home.
+    roles=read(live/'organization/config/role-skills.json')
+    target=site/'target-bots'
+    need(target.resolve()==target,'技能暂存目录越界')
+    if target.exists():
+        manifest(target)
+        need(not any(p.is_dir() and p.is_mount() for p in target.rglob('*')),'目标暂存目录包含独立挂载')
+    applied=[]
+    with tempfile.TemporaryDirectory(dir=site) as tmp:
+        tree=Path(tmp)/'target-bots'
+        if target.exists():
+            shutil.copytree(target,tree)
+        for role,spec in roles.items():
+            need(re.fullmatch('[a-z]+',role) and spec['skill']=='factory-'+role,'角色或技能名错误')
+            source=live/'organization/skills'/spec['skill']/'SKILL.md'
+            need(digest(source)==spec['sha256'],'站点技能摘要不符')
+            path=tree/role/'skills'/spec['skill']/'SKILL.md'
+            if path.exists():
+                current=digest(path)
+                if current==spec['sha256']:
+                    continue
+                need(role=='verifier' and current==spec.get('source_sha256'),'拒绝覆盖未知技能 '+role)
+                prior=tree/role/'previous'/(current+'.md')
+                prior.parent.mkdir(exist_ok=True)
+                if prior.exists():
+                    need(digest(prior)==current,'旧版备份冲突')
+                else:
+                    shutil.copyfile(path,prior)
+            path.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source,path)
+            need(digest(path)==spec['sha256'],'技能复制失败')
+            applied.append(role)
+        if applied:
+            if target.exists():
+                exchange(target,tree)
+            else:
+                tree.rename(target)
+    return dict(scope='staging only',roles=len(roles),changed=applied)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('action',choices=['probe','init','doctor','backup','upgrade','restore','rollback','recover','stage-skills'])
+    parser.add_argument('site',type=Path,nargs='?')
+    parser.add_argument('name',nargs='?')
+    args=parser.parse_args()
+    action=args.action
+    entries=read(KIT/'manifest.json')
+    need(manifest(PAYLOAD)==entries,'部署包文件集合或摘要变化')
+    report=probe(PAYLOAD)
+    if action=='probe':
+        return report
+    need(args.site,'需要目标目录')
+    site=Path(os.path.abspath(args.site))
+    need(args.site.resolve()==site,'目标路径包含重定向链接')
+    need(site.resolve()==site and site!=KIT and KIT not in site.parents and site not in KIT.parents,'目标需为独立目录')
+    marker=site/'.factory-site'
+    if action=='init':
+        site.mkdir(exist_ok=True,parents=True)
+        need(site.stat().st_uid==os.geteuid() and not site.stat().st_mode&0o077,'目标目录需由当前用户独占，权限 0700')
+        if not marker.exists():
+            need(not list(site.iterdir()),'仅允许空目录或本包站点')
+            marker.write_text(MARK)
+    need(site.stat().st_uid==os.geteuid() and not site.stat().st_mode&0o077,'目标目录需由当前用户独占，权限 0700')
+    need(marker.is_file() and not marker.is_symlink() and marker.read_text()==MARK,'非托管站点')
+    live=site/'live'
+    need(live.resolve()==live and not (site/'.deploy.lock').is_symlink(),'站点链接无效')
+    with (site/'.deploy.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if action=='init' and live.exists():
+            need(read(live/'data/release.json')==entries,'版本差异，请使用 upgrade')
+            action='doctor'
+        if action=='stage-skills':
+            check_files(live,entries)
+            validate_database(live,False)
+            return stage_skills(site,live)
+        if action=='doctor':
+            check_files(live,entries)
+            validate_database(live,False)
+            cold_check(live)
+            return dict(report,health='PASS')
+        if action=='recover':
+            check_files(live,entries)
+            validate_database(live,False)
+            code="import sys;sys.path.insert(0,sys.argv[1]);from scheduler.queueing import recover;import json;print(json.dumps(recover()))"
+            recovered=json.loads(execute('/usr/bin/python3','-I','-B','-c',code,live/'organization/runtime'))
+            cold_check(live)
+            return dict(recovered=recovered)
+        if action=='backup':
+            backup(site,live,args.name)
+            return dict(backup=args.name)
+        with tempfile.TemporaryDirectory(dir=site) as temp:
+            stage=Path(temp)/'stage'
+            if action in ('restore','rollback'):
+                snap=snapshot(site,live,args.name)
+                need(read(snap/'origin.json')==str(live),'快照限同一路径，跨机使用逻辑迁移')
+                need(manifest(snap/'tree')==read(snap/'hashes.json'),'快照损坏')
+                if live.exists():
+                    validate_database(live)
+                    if manifest(live)==read(snap/'hashes.json'):
+                        return dict(action=action,state='already restored')
+                shutil.copytree(snap/'tree',stage)
+                check_files(stage,read(stage/'data/release.json'))
+                probe(stage)
+                validate_database(stage)
+            else:
+                if action=='upgrade':
+                    validate_database(live)
+                    old=read(live/'data/release.json')
+                    check_files(live,old)
+                    if old==entries:
+                        cold_check(live)
+                        return dict(upgrade='already current')
+                    need(read(live/'dependencies.lock.json')['schema']==1,'缺少跨结构迁移器')
+                    for key in ['organization/config/permissions.yaml','organization/config/autonomy.yaml','organization/config/budgets.yaml','organization/runtime/storage/schema.sql']:
+                        need(old[key]==entries[key],'保护配置或结构变化，需专门迁移 '+key)
+                    backup(site,live,args.name)
+                    shutil.copytree(live,stage)
+                    for name in old.keys()-entries.keys():
+                        (stage/name).unlink()
+                    for name in entries.keys()-old.keys():
+                        need(not (stage/name).exists(),'新代码与站点数据冲突 '+name)
+                shutil.copytree(PAYLOAD,stage,dirs_exist_ok=True)
+                for script in ('ai-org','platform','tests/fixture.py'):
+                    (stage/script).chmod(0o700)
+                execute('/usr/bin/python3','-I','-B','-c',"import sys;sys.path.insert(0,sys.argv[1]);from foundation import initialize;initialize()",stage/'scripts')
+                write(stage/'data/release.json',entries)
+                write(stage/'data/probe.json',report)
+                check_files(stage,entries)
+                validate_database(stage,False)
+            activate(site,live,stage)
+        return dict(action=action,release=read(live/'dependencies.lock.json')['release'],live=str(live))
+
+
+if __name__=='__main__':
+    try:
+        print(json.dumps(main(),ensure_ascii=False))
+    except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,subprocess.SubprocessError) as exc:
+        sys.exit('BLOCKED '+str(exc)[:480])

@@ -1,0 +1,29 @@
+{
+  "id": "portfolio",
+  "model": "GENERAL",
+  "allowed": [
+    "packet.read",
+    "response.write"
+  ],
+  "read_scope": "current project + approved common context",
+  "write_scope": "role response only",
+  "forbidden": [
+    "direct shell",
+    "publish",
+    "approve",
+    "other project",
+    "modify policy"
+  ],
+  "skill": "factory-portfolio",
+  "on_demand": [
+    "project-new",
+    "project-register",
+    "project-takeover",
+    "project-switch",
+    "project-status",
+    "project-audit",
+    "project-pause",
+    "project-archive",
+    "portfolio"
+  ]
+}

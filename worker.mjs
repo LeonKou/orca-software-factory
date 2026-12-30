@@ -5,10 +5,9 @@ import { fileURLToPath } from 'node:url'
 import snapshots from './snapshot.mjs'
 
 const pluginDir = dirname(fileURLToPath(import.meta.url))
-const archive = 'factory-portable-2.1.0-p3-linux-x86_64.tar.gz'
-const lifecycle = new Set(['install','backup','upgrade','rollback','exercise','resetLab'])
+const lifecycle = new Set(['install','installTools','challenge','collectCheck','backup','upgrade','rollback','exercise','resetLab'])
 const tasks = new Set(['dispatch','review','verify','explore','gate','handoff','merge-request','record-merge','pause','resumeTask','cancel'])
-const permitted = new Set([...lifecycle, ...tasks, 'import','example','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
+const permitted = new Set([...lifecycle, ...tasks, 'workflow','advance','block','import','example','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
 const children = new Set()
 let closing = false
 
@@ -46,14 +45,7 @@ async function prepare(layout) {
     try { await mkdir(path,{ mode:0o700 }) } catch (error) { if (error.code !== 'EEXIST') throw error }
     requireValue(await realpath(path) === path && (await stat(path)).isDirectory(),'unsafePath')
   }
-  for (const binary of ['python3','git','node','bwrap']) {
-    requireValue(await exists('/usr/bin/'+binary),'dependency:'+binary)
-  }
-  if (entry.source.kind === 'local-path') {
-    const file = join(dirname(entry.source.path),archive)
-    if (await exists(file)) return file
-  }
-  return ''
+  requireValue(await exists('/usr/bin/python3'),'dependency:Python 3.9+')
 }
 
 function engine(base, request, onStage = () => {}) {
@@ -136,7 +128,7 @@ async function approval(orca,root,input) {
 export default function activate(orca) {
   closing=false
   const layout=hostLayout(pluginDir,process.env.ORCA_USER_DATA_PATH)
-  let stage='checking', failure='', health=null, source='', current=null, last=null
+  let stage='checking', failure='', health=null, current=null, last=null
   const managed=layout.base && join(layout.base,'site/live')
   const lab=layout.base && join(layout.base,'rehearsal/live')
   const selected=async () => (await orca.settings.get('factoryRoot'))?.trim() || managed
@@ -147,13 +139,13 @@ export default function activate(orca) {
       orca.host.call('statusBar.update',{id:'factory-state',text:'Factory · '+next,tone:next==='blocked'?'warning':'accent'}).catch(()=>{})
     }
   }
-  async function bootstrap(provided) {
+  async function bootstrap() {
     failure=''
     health=null
     publish('checking')
     try {
-      source=await prepare(layout)
-      health=await engine(layout.base,{action:'install',source:provided || source},publish)
+      await prepare(layout)
+      health=await engine(layout.base,{action:'install'},publish)
       publish('installed')
       return health
     } catch (error) {
@@ -167,8 +159,9 @@ export default function activate(orca) {
     const {action}=request
     current={action,started:Date.now()}
     if(!request.afterChange)last=null
-    const operation=action==='install'?bootstrap(request.source):engine(layout.base,request,next=>{if(current) current.phase=next})
+    const operation=action==='install'?bootstrap():engine(layout.base,request,next=>{if(current) current.phase=next})
     operation.then(result=>{
+      if (action==='installTools')health={...health,tools:result.count,limitation:''}
       if (['rollback','upgrade'].includes(action)) {
         health=null
         publish('checking')
@@ -183,7 +176,7 @@ export default function activate(orca) {
   orca.panels.handle('factory.state',async ({cursor,view}={})=>{
     const root=view==='lab'?lab:await selected()
     const state={system:layout.system,arch:layout.arch,stage,failure,health,current,last,root:root || '',
-      managed:root===managed && !!managed,component:!!source,language:await orca.storage.get('language') || 'en'}
+      managed:root===managed && !!managed,language:await orca.storage.get('language') || 'en'}
     if (layout.supported && layout.base && root && !['unsafePath','profile'].includes(failure) && await exists(join(root,'data/org.db'))) {
       try { state.board=await engine(layout.base,{action:'board',root,cursor}) }
       catch (error) { state.readError=error.message }
@@ -230,9 +223,12 @@ export default function activate(orca) {
   orca.panels.handle('factory.action',async data=>{
     requireValue(data.confirmed===true,'confirm')
     if (data.action==='install') return start(checkedRequest(data))
+    if (data.action==='installTools') {
+      requireValue(data.source==='official' || (typeof data.source==='string' && isAbsolute(data.source)),'toolSource')
+    }
     requireValue(layout.supported && !!layout.base,'platform')
     requireValue(await selected()===managed,'readOnly')
-    const recovery=failure==='version' && ['upgrade','rollback','backup'].includes(data.action)
+    const recovery=failure==='version' && ['stop','upgrade','rollback','backup'].includes(data.action)
     requireValue(stage==='installed' || recovery,failure || 'busy')
     if (data.action==='decision') {
       requireValue(!current,'busy')

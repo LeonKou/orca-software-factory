@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -B
+import argparse
+import fcntl
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.umask(0o077)
+root=Path(__file__).resolve().parent
+if root.name!='live' or not (root.parent/'.factory-site').is_file():
+    sys.exit('BLOCKED: need a deployed site')
+parser=argparse.ArgumentParser()
+subs=parser.add_subparsers(dest='operation',required=True)
+for name in ('probe','bind'):
+    sub=subs.add_parser(name)
+    sub.add_argument('config',type=Path,nargs=None if name=='bind' else '?')
+send=subs.add_parser('orca-send')
+for key in ['role','project','goal','run']:
+    send.add_argument(key)
+subs.add_parser('orca-receive').add_argument('request')
+check=subs.add_parser('orca-check')
+check.add_argument('config',type=Path)
+check.add_argument('role')
+check.add_argument('run')
+receive=subs.add_parser('orca-check-receive')
+receive.add_argument('config',type=Path)
+receive.add_argument('request')
+subs.add_parser('collect').add_argument('request')
+args=parser.parse_args()
+lock=(root.parent/'.deploy.lock').open('a')
+fcntl.flock(lock,fcntl.LOCK_EX if args.operation not in ('probe','collect') else fcntl.LOCK_SH)
+sys.path.insert(0,str(root/'organization/runtime'))
+from core import clean, config, encode, read, require, rows, save
+from adapters.bridge import BINDING, probe, native_send, native_receive
+from capabilities import self_test
+
+try:
+    self_test()
+    cfg=clean(read(getattr(args,'config',None) or BINDING))
+    require(set(cfg)<=set(['platform','bots','cli','codex','executor']) and all(set(x)<={'id','home','skillSource'} for x in cfg['bots'].values()),'配置含未声明字段')
+    check_only=args.operation.startswith('orca-check')
+    result=probe(cfg,read_only=check_only)
+    if args.operation=='orca-check':
+        result=native_send(cfg,args.role,'portable-probe','只读连通性测试',args.run,read_only=True)
+    elif args.operation=='orca-check-receive':
+        result=native_receive(cfg,args.request)
+    if args.operation=='collect':
+        from adapters.native import collect
+        result=collect(cfg,args.request)
+    elif args.operation=='bind':
+        require(not rows('SELECT 1 FROM task_locks') and not rows("SELECT 1 FROM agent_instances WHERE state='RUNNING'"),'等待任务停止')
+        if BINDING.exists():
+            require(cfg==read(BINDING),'绑定变化，请在新站点重新绑定')
+        save(BINDING,cfg)
+        if cfg['platform']=='orca':
+            ledger=read(root/'reports/organization/native.json')
+            for role,bot in cfg['bots'].items():
+                if ledger[role].get('registered')!=[bot['id']]:
+                    ledger[role]=dict(name=config('agents.json')[role]['name'],registered=[bot['id']])
+            save(root/'reports/organization/native.json',ledger)
+    elif args.operation=='orca-send':
+        result=native_send(cfg,args.role,args.project,args.goal,args.run)
+    elif args.operation=='orca-receive':
+        result=native_receive(cfg,args.request)
+    print(encode(result))
+except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as exc:
+    sys.exit('BLOCKED '+str(exc)[:240])

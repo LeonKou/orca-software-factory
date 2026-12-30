@@ -9,20 +9,19 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 os.umask(0o077)
-ARCHIVE = 'factory-portable-2.1.0-p3-linux-x86_64.tar.gz'
-DIGEST = 'c1faf66a04291ac2244653e6ea94cfe7d725737b721ef2481ecc3d79617c1556'
-MANIFEST = 'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4'
-PREVIOUS = '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'
-INDEX = 'e1749533f0e53569291a45216f3b91de75fe6f8d9ed77c364e9f2a2e38476bb5'
+MANIFEST = '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'
+INDEX = '70d1bfef011f333663dbb615594f1a2034f5617ffda805e8b8c95b7a01a84699'
+DEPLOY = 'b032e95c7909c19bfd34ad0bebe4cbc75f8c37bd7dda298ed6ebd8465f431cfc'
+PREVIOUS = {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
+            '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'}
 BASE = Path(sys.argv[1])
-KIT = BASE / 'portable.3'
+KIT = Path(__file__).resolve().parent/'runtime'
+TOOLS = BASE/'verified-tools-v1'
 SITE = BASE / 'site'
 LIVE = SITE / 'live'
 REQUEST = json.load(sys.stdin)
@@ -81,58 +80,39 @@ def validate_kit(root):
     check(entries == {str(p.relative_to(root)) for p in root.rglob('*') if not p.is_dir() or p.is_symlink()}, 'integrity')
 
 
-class DirectOnly(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        raise ValueError('source')
+def helper(name,*args,**kwargs):
+    return run('/usr/bin/python3','-I','-B',plain(KIT/name),*args,**kwargs)
 
 
-def obtain(source):
-    if KIT.exists():
-        validate_kit(KIT)
-        return
-    check(source, 'source')
-    status('checking')
-    with tempfile.TemporaryDirectory(dir=BASE) as folder:
-        temp = Path(folder)
-        target = temp / 'engine.tgz'
-        if source.startswith('https://'):
-            from urllib.parse import urlparse
-            url = urlparse(source)
-            check(url.hostname and not (url.username or url.password or url.query or url.fragment), 'source')
-            stream = urllib.request.build_opener(DirectOnly()).open(source, timeout=45)
-        else:
-            path = plain(Path(source))
-            check(path.is_file(), 'source')
-            stream = path.open('rb')
-        with stream, target.open('xb') as output:
-            while True:
-                block = stream.read(1024*1024)
-                if not block:
-                    break
-                check(output.tell()+len(block) <= 169816968, 'integrity')
-                output.write(block)
-        check(sha(target) == DIGEST, 'integrity')
-        status('unpacking')
-        with tarfile.open(target, 'r:gz') as archive:
-            for member in archive:
-                parts = Path(member.name).parts
-                check(member.isfile() and parts[0]=='factory-portable' and '..' not in parts, 'integrity')
-                path = temp/member.name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with archive.extractfile(member) as stream, path.open('xb') as output:
-                    shutil.copyfileobj(stream, output)
-                path.chmod(0o700 if member.mode & 0o111 else 0o600)
-        stage = temp/'factory-portable'
-        validate_kit(stage)
-        stage.rename(KIT)
+def tool_hashes():
+    check(sha(KIT/'manifest.json')==MANIFEST,'integrity')
+    path=KIT/'payload/dependencies.lock.json'
+    check(sha(path)==document(KIT/'manifest.json')['dependencies.lock.json'],'integrity')
+    return document(path)['sha256']
+
+
+def prerequisites(web=False):
+    for exe in (['git','bwrap','node'] if web else ['git','bwrap']):
+        check(os.access('/usr/bin/'+exe,os.X_OK),'dependency:'+exe)
+    sandbox=['/usr/bin/bwrap','--unshare-all','--die-with-parent','--ro-bind','/usr','/usr',
+             '--symlink','usr/lib64','/lib64','--symlink','usr/lib','/lib','--dev','/dev',
+             '--proc','/proc','--tmpfs','/tmp','--','/usr/bin/true']
+    run(*sandbox,text=True,timeout=10)
+    if web:
+        import toolchain
+        toolchain.verify(TOOLS,tool_hashes(),True)
 
 
 def verify_live(root, allow_previous=False):
     check(plain(root.parent/'.factory-site').read_text() == 'factory-portable-v1', 'site')
     release = root/'data/release.json'
     digest = sha(release)
-    check(digest == MANIFEST or (allow_previous and digest == PREVIOUS), 'version')
-    for name, expected in document(release).items():
+    check(digest == MANIFEST or (allow_previous and digest in PREVIOUS), 'version')
+    entries=document(release)
+    for folder in ('organization/runtime','scripts'):
+        for path in plain(root/folder).rglob('*'):
+            check(not path.is_symlink() and (path.is_dir() or str(path.relative_to(root)) in entries),'integrity')
+    for name, expected in entries.items():
         if not name.startswith('tools/') or ACTION in ('dispatch','review','verify','explore','handoff','gate','export','merge-request','record-merge'):
             check(sha(root/name)==expected, 'integrity')
     for name in ['data/org.db','data/platform.json','reports/organization/native.json','dashboard/index.html']:
@@ -141,28 +121,43 @@ def verify_live(root, allow_previous=False):
 
 
 def deploy(action, site, *args):
-    check(sha(KIT/'deploy') == 'b03ca9e2e6804a089dc72907f48da18d3e5604dc6032fc2c72224c1eaa8345f6', 'integrity')
+    check(sha(KIT/'deploy')==DEPLOY,'integrity')
     check(sha(KIT/'manifest.json') == MANIFEST, 'integrity')
-    return run(KIT/'deploy', action, plain(site), *args, timeout=480)
+    return helper('deploy',action,plain(site),*args,timeout=480)
 
 
 def cli(root, *args):
     return run(root/'ai-org', *args, timeout=2900, cwd=root)
 
 
-def setup(source):
-    obtain(source)
+def setup():
+    import toolchain
+    validate_kit(KIT)
     status('installing')
     if LIVE.exists():
         verify_live(LIVE)
-    deploy('init', SITE)
+    deploy('init',SITE)
     status('verifying')
     verify_live(LIVE)
-    skills = deploy('stage-skills',SITE)
-    health = deploy('doctor',SITE)
+    skills=deploy('stage-skills',SITE)
+    health=deploy('doctor',SITE)
     cli(LIVE,'dashboard')
-    return {'release':health['package'], 'health':health['health'], 'roles':skills['roles'],
-            'changed':len(skills['changed']), 'tools':health['locked_tools'], 'host':health['host']}
+    tools=0
+    limitation=''
+    try:
+        prerequisites()
+    except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+        limitation=str(exc)[:180]
+    if TOOLS.exists():
+        try:
+            tools=toolchain.verify(TOOLS,tool_hashes(),True)
+        except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+            limitation=str(exc)[:180]
+    return {'release':health['package'],'health':health['health'],'roles':skills['roles'],
+            'changed':len(skills['changed']),'tools':tools,'host':health['host'],'limitation':limitation,
+            'commands':len(document(LIVE/'organization/config/skills.json')),
+            'workflows':len(document(LIVE/'organization/config/routing.yaml')),
+            'sources':[s[1] for s in toolchain.SOURCES]}
 
 
 def query(db, sql, *args):
@@ -214,6 +209,7 @@ def board(root, cursor):
         position = events[-1]['id'] if events else last
         roles = query(db,'SELECT id FROM agents ORDER BY rowid')
         active = query(db,"SELECT id,role,task,project FROM agent_instances WHERE state='RUNNING'")
+        flows=query(db,"SELECT id,project,workflow,subject,stage,status FROM flows WHERE status!='DONE' ORDER BY updated DESC") if root==LIVE else []
         decisions = query(db,"SELECT id,project,task,level,operation,status FROM decisions WHERE status IN ('PENDING','DEFERRED')")
         leases = db.execute('SELECT count(*) FROM task_locks').fetchone()[0]
         quality = query(db,"SELECT count(*) total,coalesce(sum(result='PASS'),0) passed FROM evidence")[0]
@@ -226,7 +222,21 @@ def board(root, cursor):
             job=document(ready.parent/'request.json')['request']
             if job['deadline']>time.time():
                 pending.append({'id':ready.parent.name,'task':job['task'],'role':job['role']})
-    return dict(recent=recent,pending=pending,epoch=epoch,id=position,more=position<last,baseline=baseline,events=events,projects=projects,tasks=tasks,
+    routes={}
+    if root==LIVE and ACTION=='board':
+        routes=document(root/'organization/config/routing.yaml')
+        for flow in flows:
+            code=flow['workflow']
+            check(code in routes.values() and re.fullmatch('WF-[0-9]{2}',code),'integrity')
+            flow['step']=document(root/'organization/workflows'/(code+'.json'))['steps'][flow['stage']]
+    verified=[]
+    if root==LIVE and mode=='orca':
+        proof=KIT/'payload/organization/runtime/native_evidence.py'
+        check(sha(KIT/'manifest.json')==MANIFEST and sha(proof)==document(KIT/'manifest.json')['organization/runtime/native_evidence.py'],'integrity')
+        sys.path.insert(0,str(proof.parent))
+        from native_evidence import summary
+        verified=sorted(set(ledger)-set(summary(ledger)['pending']))
+    return dict(routes=routes,flows=flows,verified=verified,recent=recent,pending=pending,epoch=epoch,id=position,more=position<last,baseline=baseline,events=events,projects=projects,tasks=tasks,
                 decisions=decisions,leases=leases,stopped=bool(org['stopped']),roles=[r['id'] for r in roles],active=active,
                 registered=sum(bool(v.get('registered')) for v in ledger.values()),quality=quality,backend=mode)
 
@@ -261,35 +271,22 @@ def clone_project(root, project, source):
     return cli(root,'project-resume',project)
 
 
-def bots(root):
-    cli_path=shutil.which('orca') or shutil.which('orca-ide')
-    check(cli_path,'cliMissing')
-    records=run(cli_path,'bot','list','--json')['result']['bots']
-    profile=plain(Path(os.environ['ORCA_USER_DATA_PATH']))
-    homes={}
-    for home in (profile/'bots').glob('*'):
-        if home.is_symlink() or not (home/'bot.json').is_file():
-            continue
-        identity=document(home/'bot.json')['id']
-        homes[identity]=str(home)
-    return [{'id':r['id'],'name':r['name'],'home':homes[r['id']]} for r in records
-            if r.get('paused') is False and r['id'] in homes]
-
-
 def native_binding(root):
-    assignments=REQUEST['mapping']
-    skills=document(root/'organization/config/role-skills.json')
-    check(set(assignments)==set(skills) and len(set(assignments.values()))==12,'mapping')
-    inventory={r['id']:r['home'] for r in bots(root)}
+    from native_registry import select
     mapping={}
-    for role,bot in assignments.items():
-        home=Path(check(inventory.get(bot),'mapping'))
-        # Bot homes are user-owned. Never copy, replace or delete external skills.
-        skill=plain(home/'skills'/('factory-'+role)/'SKILL.md')
-        check(skill.is_file() and sha(skill)==skills[role]['sha256'],'skill:'+role)
-        mapping[role]={'id':bot,'home':str(home)}
-    return dict(platform='orca',cli=shutil.which('orca') or shutil.which('orca-ide'),codex=check(shutil.which('codex'),'cliMissing'),
-                bots=mapping,executor=check(REQUEST.get('executor') in ('codex','native'),'mapping') and REQUEST['executor'])
+    for role,bot in select(root,REQUEST['mapping']).items():
+        kind=bot['matches'].get(role)
+        check(kind in ('exact','legacy','missing'),'skill:'+role)
+        entry={'id':bot['id'],'home':bot['home']}
+        if kind!='exact':
+            entry['skillSource']='packet'
+        mapping[role]=entry
+    executor=REQUEST['executor']
+    check(executor in ('native','codex'),'mapping')
+    cfg=dict(platform='orca',cli=shutil.which('orca') or shutil.which('orca-ide'),bots=mapping,executor=executor)
+    if executor=='codex':
+        cfg['codex']=check(shutil.which('codex'),'cliMissing')
+    return cfg
 
 
 def bind(root, cfg):
@@ -299,6 +296,8 @@ def bind(root, cfg):
         run(root/'platform','probe',path,cwd=root)
         result=run(root/'platform','bind',path,cwd=root)
         check(len(cli(root,'capability-test'))==12,'mapping')
+        if cfg['platform']=='orca':
+            result['packetSkills']=[r for r,b in cfg['bots'].items() if b.get('skillSource')=='packet']
         return result
 
 
@@ -313,12 +312,12 @@ def transfer(action):
         copy=Path(folder)/'transfer.json'
         shutil.copyfile(path,copy)
         args=[SITE,copy,'--project',project]
-        report=run(KIT/'state','inspect',*args)
+        report=helper('state','inspect',*args)
         if action=='inspectTransfer':
             return report
         check(report['sha256']==REQUEST['name'],'integrity')
         operation='import' if action=='importTransfer' else 'rollback'
-        return run(KIT/'state',operation,*args,timeout=480)
+        return helper('state',operation,*args,timeout=480)
 
 
 def verify_binding(root):
@@ -329,7 +328,7 @@ def verify_binding(root):
         binary=check(shutil.which('opencode'),'cliMissing')
         check(document(adapter.parent/'provider.json')['binary']==str(Path(binary).resolve()),'integrity')
     else:
-        check(cfg['platform']=='orca' and cfg['cli']==(shutil.which('orca') or shutil.which('orca-ide')) and cfg.get('codex')==shutil.which('codex'),'integrity')
+        check(cfg['platform']=='orca' and cfg['cli']==(shutil.which('orca') or shutil.which('orca-ide')) and (cfg.get('executor')=='native' or cfg.get('codex')==shutil.which('codex')),'integrity')
     return cfg
 
 
@@ -344,7 +343,19 @@ def operate(root):
         check(sha(source)==skills[role]['sha256'],'integrity')
         return {'role':role,'sha256':skills[role]['sha256'],'text':source.read_text()}
     if action=='bots':
-        return bots(root)
+        from native_registry import discover
+        return discover(root)
+    if action in ('challenge','collectCheck'):
+        from native_registry import challenge
+        cfg=verify_binding(root)
+        check(cfg['platform']=='orca','binding')
+        mapping={role:bot['id'] for role,bot in cfg['bots'].items()}
+        return challenge(root,mapping,REQUEST['run'],REQUEST['role'],action=='collectCheck')
+    if action=='installTools':
+        prerequisites()
+        check(os.access('/usr/bin/node',os.X_OK),'dependency:node')
+        import toolchain
+        return {'count':toolchain.install(BASE,tool_hashes(),REQUEST['source'])}
     if action=='bind':
         return bind(root,native_binding(root))
     if action=='opencode':
@@ -352,6 +363,11 @@ def operate(root):
             check(verify_binding(root)['platform']=='ade','binding')
         from opencode_adapter import configure
         return bind(root,configure(root,REQUEST.get('model','')))
+    if action in ('dispatch','verify','explore'):
+        with database(root) as db:
+            row=db.execute("SELECT json_extract(contract,'$.verification_profile') FROM tasks WHERE id=?",(task,)).fetchone()
+            check(row,'taskId')
+        prerequisites(row[0]=='offline-ui')
     if action in ('verify','explore','handoff') and (root/'data/platform.json').exists():
         verify_binding(root)
     if action in ('askBot','receiveBot','collect','probe','review','dispatch'):
@@ -368,6 +384,15 @@ def operate(root):
         return run(root/'platform','orca-receive',REQUEST['job'],cwd=root)
     if action=='probe':
         return run(root/'platform','probe',cwd=root)
+    if action=='workflow':
+        check(REQUEST['name'] in document(root/'organization/config/routing.yaml'),'unknown')
+        check(re.fullmatch('[a-z][a-z0-9-]{1,48}',REQUEST['project']),'projectPath')
+        check(0<len(REQUEST['goal'].strip())<=2000,'contract')
+        return cli(root,'workflow',REQUEST['project'],REQUEST['name'],REQUEST['goal'])
+    if action in ('advance','block'):
+        check(re.fullmatch('WF-[a-f0-9]{16}',REQUEST['job']),'jobId')
+        check(0<len(REQUEST['path'].strip())<=1000,'contract')
+        return cli(root,action,REQUEST['job'],REQUEST['path'])
     if action=='example':
         project='tide-demo'
         config=plain(root/'examples/tide-demo/.git/config')
@@ -395,7 +420,7 @@ def operate(root):
             path=Path(tmp)/'contract.json'
             atomic(path,contract)
             return cli(root,'enqueue',path)
-    if action in ('stop','resume','recover','org-doctor','dashboard'):
+    if action in ('resume','recover','org-doctor','dashboard'):
         return cli(root,action)
     if action=='resumeTask':
         return cli(root,'resume',task)
@@ -458,23 +483,29 @@ def main():
         except BlockingIOError:
             raise ValueError('busy')
     if ACTION=='install':
-        return setup(REQUEST.get('source'))
+        return setup()
     if ACTION=='exercise':
         validate_kit(KIT)
+        prerequisites(True)
         lab=plain(BASE/'rehearsal')
         if lab.exists():
             check((lab/'.lab').is_file() and (lab/'live/reports/organization/portable-test.json').is_file(),'labIncomplete')
-            return run(KIT/'review',lab)
+            return helper('review',lab)
         deploy('init',lab)
         deploy('stage-skills',lab)
         status('rehearsal')
-        run(KIT/'exercise',lab,text=True,timeout=600)
-        return run(KIT/'review',lab)
+        helper('exercise',lab,text=True,timeout=600)
+        return helper('review',lab)
     if ACTION=='resetLab':
         lab=plain(BASE/'rehearsal')
         check((lab/'.factory-site').read_text()=='factory-portable-v1','site')
         shutil.rmtree(lab)
         return {'reset':True}
+    if ACTION=='stop':
+        verify_live(LIVE,True)
+        stopped=cli(LIVE,'stop')
+        cli(LIVE,'dashboard')
+        return stopped
     if ACTION in ('upgrade','backup','rollback'):
         check(root==LIVE,'readOnly')
         verify_live(root,True)
@@ -484,6 +515,7 @@ def main():
         result=deploy(ACTION,SITE,name)
         if ACTION=='upgrade':
             deploy('stage-skills',SITE)
+        verify_live(root,True)
         cli(root,'dashboard')
         return result
     check(root==LIVE,'readOnly')
@@ -493,7 +525,7 @@ def main():
     try:
         return operate(root)
     finally:
-        if ACTION not in ('bots','botSkill','probe','dashboard','export','collect'):
+        if ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
             cli(root,'dashboard')
 
 

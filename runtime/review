@@ -1,0 +1,126 @@
+#!/usr/bin/python3 -I
+"""Independent, read-only checks. No factory imports or stored PASS-only decisions."""
+import hashlib
+import json
+import sqlite3
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+if not __debug__:
+    sys.exit('assertions required')
+root=Path(sys.argv[1]).resolve()/'live'
+kit=Path(__file__).resolve().parent
+tools=root.parents[1]/'verified-tools-v1'
+assert (root.parent/'.lab').is_file()
+
+
+def hash_file(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def unique(sql,*params):
+    records=db.execute(sql,params).fetchall()
+    assert len(records)==1,sql
+    return records[0]
+
+
+def git(cwd,*args):
+    return subprocess.check_output(['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-C',cwd,*args],env={'PATH':'/usr/bin:/bin','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'})
+
+
+for rel,expected in read(kit/'manifest.json').items():
+    assert (root/rel).resolve()==root/rel and hash_file(root/rel)==expected,rel
+roles=read(root/'organization/config/role-skills.json')
+assert len(roles)==12
+for role,spec in roles.items():
+    assert hash_file(root/'organization/skills'/spec['skill']/'SKILL.md')==spec['sha256']
+    assert read(root/'organization/agents'/role/'TOOLS.yaml')['on_demand']==spec['tools']
+with sqlite3.connect((root/'data/org.db').as_uri()+'?mode=ro',uri=True) as db:
+    db.row_factory=sqlite3.Row
+    assert unique('PRAGMA integrity_check')[0]=='ok'
+    assert not db.execute('PRAGMA foreign_key_check').fetchall()
+    for table in ['task_locks',"agent_instances WHERE state='RUNNING'", "decisions WHERE status='APPROVED'"]:
+        assert unique('SELECT count(*) FROM '+table)[0]==0
+    assert unique("SELECT status FROM tasks WHERE id='RISK-001'")[0]=='AWAITING_APPROVAL'
+    assert unique("SELECT status FROM tasks WHERE id='RECOVER-001'")[0]=='CANCELLED'
+    assert unique("SELECT count(*) FROM tasks WHERE status='READY_FOR_HANDOFF'")[0]==2
+    findings={}
+    for project,total,steps,attempt in [('lantern-demo',8,30,2),('tide-demo',7,23,1)]:
+        frozen=read(root/'fixtures'/project/'contract.json')
+        t=frozen['id']
+        item=unique('SELECT * FROM tasks WHERE id=? AND project=?',t,project)
+        assert item['status']=='READY_FOR_HANDOFF' and item['attempt']==attempt and json.loads(item['contract'])==frozen
+        workspace=root/'projects'/project/'workspaces'/f'{t}-{attempt}'
+        repo=root/'examples'/project
+        assert git(repo,'rev-parse','HEAD').decode().strip()==item['base']
+        assert git(workspace,'rev-parse','HEAD').decode().strip()==item['head']
+        assert git(workspace,'rev-parse','HEAD^').decode().strip()==item['base']
+        assert not git(workspace,'status','--porcelain','--ignored')
+        assert git(workspace,'diff','--name-only','HEAD^','HEAD')==b'index.html\n'
+        folder=root/'projects'/project/'releases'/t/item['head']
+        notes=read(folder/'notes.json')
+        assert notes['patch']==hash_file(folder/'change.patch') and notes['revision']==item['head']
+        assert git(workspace,'diff','HEAD^','HEAD')==(folder/'change.patch').read_bytes()
+        assert git(repo,'show','HEAD:index.html')==(root/'fixtures'/project/'index.html').read_bytes()
+        instances=db.execute('SELECT * FROM agent_instances WHERE project=?',(project,)).fetchall()
+        assert {r['role'] for r in instances}==set(roles) and len(set(r['thread'] for r in instances))==len(instances)
+        for r in instances:
+            assert r['model'].startswith('fixture:') and r['state']=='DONE'
+            result=read(root/r['result'])
+            assert result['instance']==r['id'] and result['role']==r['role'] and result['thread']==r['thread']
+            assert hash_file(root/r['result'])==unique('SELECT digest FROM artifacts WHERE path=?',r['result'])[0]
+        reviewers=db.execute('SELECT * FROM reviews WHERE task=? ORDER BY attempt',(t,)).fetchall()
+        assert [r['result'] for r in reviewers]==(['FAIL'] if attempt==2 else [])+['PASS']
+        assert reviewers[-1]['revision']==item['head'] and reviewers[-1]['instance'] in [r['id'] for r in instances if r['role']=='reviewer']
+        if attempt==2:
+            assert json.loads(reviewers[0]['findings'])[0]['severity']=='P1'
+        messages=[json.loads(row[0]) for row in db.execute('SELECT body FROM messages WHERE task=?',(t,))]
+        assert all(x['project_id']==project and x['task_id']==t and x['version']<=item['version'] for x in messages)
+        assert {'TASK_ASSIGN','REVIEW_REQUEST','REVIEW_RESULT','VERIFY_REQUEST','VERIFY_RESULT','TASK_COMPLETE'}<={x['type'] for x in messages}
+        assert ('CHANGE_REQUEST' in [x['type'] for x in messages])==(attempt==2)
+        row=unique('SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.revision=?',t,item['head'])
+        path=root/row['path']
+        data=read(path)
+        assert notes['evidence']==row['path'] and hash_file(path)==row['digest'] and data==json.loads(row['details'])
+        assert data['source']==hash_file(workspace/'index.html') and data['revision']==item['head']
+        assert data['project_id']==project and data['task_id']==t and data['attempt_id']==attempt
+        assert data['result']=='PASS' and len(data['actions'])==steps and len(data['behaviors'])==total
+        assert [{k:v for k,v in action.items() if k!='at'} for action in data['actions']]==[dict(step,id=case['id'],result='PASS') for case in frozen['behaviors'] for step in case['steps']]
+        artifacts=path.with_suffix('')
+        for group in [data['files'],data['bombadil']['files']]:
+            for name,record in group.items():
+                target=root/record['path']
+                assert target.resolve()==target and artifacts in target.parents and target.name==name and hash_file(target)==record['sha256']
+        for case in frozen['behaviors']:
+            assert (artifacts/(case['id']+'.png')).read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
+        with zipfile.ZipFile(artifacts/'trace.zip') as z:
+            assert z.testzip() is None and z.read('trace.trace').count(b'"type":"before"')>=steps
+        raw=subprocess.check_output([tools/'ffmpeg','-v','error','-xerror','-i',artifacts/'session.webm','-an','-vf','fps=5,scale=160:100,format=gray','-f','rawvideo','-'])
+        frames=[raw[i:i+16000] for i in range(0,len(raw),16000)]
+        visible=sum(max(f)-min(f)>50 for f in frames)
+        assert len(frames)==data['video_check']['sampled'] and visible==data['video_check']['visible']>=5 and len(set(frames))>=4
+        runs=data['bombadil']['runs']
+        assert [x['exit'] for x in runs]==[2,2,0,0] and [x['outcome'] for x in runs]==['accepted','accepted','rejected','rejected']
+        assert len({r['actions'] for r in runs[:3]})==1
+        for r in runs:
+            trace=artifacts/'bombadil'/(r['name']+'.bin')
+            assert hash_file(trace)==r['trace']
+            states=subprocess.check_output([tools/'bombadil/0.9.0/bombadil','trace','--json',trace]).splitlines()
+            decoded=list(map(json.loads,states))
+            assert decoded==read(trace.with_suffix('.json'))
+            assert [v['name'] for s in decoded for v in s.get('metadata',{}).get('violations',[])]==r['violations']
+        findings[project]=dict(roles=len(roles),messages=len(messages),steps=steps,behaviors=total,frames=len(frames),visible=visible,
+                               video=hash_file(artifacts/'session.webm'),trace=hash_file(artifacts/'trace.zip'),patch=notes['patch'],bombadil=[r['exit'] for r in runs])
+    browser=read(root/'reports/organization/browser/result.json')
+    assert browser['dashboard_sha256']==hash_file(root/'dashboard/index.html') and not browser['errors'] and not browser['externalRequests']
+    for device in browser['devices']:
+        assert sum('navigate' in x for x in device['actions'])==10
+        assert sum('playback' in x and x['playback']['time']>0 for x in device['actions'])==2
+    assert sorted(x['viewport']['width'] for x in browser['devices'])==[390,1440]
+print(json.dumps(dict(result='PASS',scope='independent program, synthetic role provider',projects=findings),indent=2))

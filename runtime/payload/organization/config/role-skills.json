@@ -1,0 +1,158 @@
+{
+  "commander": {
+    "version": "2.1.2",
+    "skill": "factory-commander",
+    "sha256": "f307ce5bac1126f604399742628476851214b57f51373f714015e746954903d0",
+    "probe": "org-status",
+    "tools": [
+      "org-init",
+      "org-doctor",
+      "org-status",
+      "agents",
+      "skills",
+      "budget",
+      "stop",
+      "resume",
+      "intent",
+      "dispatch",
+      "autopilot",
+      "night-shift",
+      "morning-report",
+      "daily-report",
+      "weekly-report"
+    ]
+  },
+  "portfolio": {
+    "version": "2.1.2",
+    "skill": "factory-portfolio",
+    "sha256": "672c03033916d0062585b9152029b18830d75a045dda22c74846f0c8c33f744c",
+    "probe": "portfolio",
+    "tools": [
+      "project-new",
+      "project-register",
+      "project-takeover",
+      "project-switch",
+      "project-status",
+      "project-audit",
+      "project-pause",
+      "project-archive",
+      "portfolio"
+    ]
+  },
+  "secretary": {
+    "version": "2.1.2",
+    "skill": "factory-secretary",
+    "sha256": "bd94814c40de8c834796b35d222f788a88edfe249b99ea1954c0d7fc20e7746a",
+    "probe": "decisions",
+    "tools": [
+      "decisions",
+      "approve",
+      "reject"
+    ]
+  },
+  "product": {
+    "version": "2.1.3",
+    "skill": "factory-product",
+    "sha256": "316a7f342de62eac6cfcb2f80a6328da0cb5a0185c157ace126ac5b77326b5b0",
+    "probe": "feature-map",
+    "tools": [
+      "product",
+      "feature-map"
+    ]
+  },
+  "architect": {
+    "version": "2.1.3",
+    "skill": "factory-architect",
+    "sha256": "316847aec2af5cdf87c491e436af69de269c008adac6d3b2e09864ec5e51cd72",
+    "probe": "how",
+    "tools": [
+      "how",
+      "design",
+      "impact",
+      "plan",
+      "breakdown"
+    ]
+  },
+  "research": {
+    "version": "2.1.0",
+    "skill": "factory-research",
+    "sha256": "e2af7ec96007da9de4064e4005cbfa0bdebb5d40b273850b9671b49c442bd6dc",
+    "probe": "research",
+    "tools": [
+      "research"
+    ]
+  },
+  "builder": {
+    "version": "2.1.0",
+    "skill": "factory-builder",
+    "sha256": "68c4e4ca6d399fb2fdc18227c39fc12628941f0992a4ebab384cf3cf91172823",
+    "probe": "build",
+    "tools": [
+      "build",
+      "fix",
+      "refactor",
+      "integrate"
+    ]
+  },
+  "reviewer": {
+    "version": "2.1.2",
+    "skill": "factory-reviewer",
+    "sha256": "75e48e9d62fc2f233100dfd66f540f88e16ca9622a2977628db9c961925dd07d",
+    "probe": "review",
+    "tools": [
+      "review",
+      "critique"
+    ]
+  },
+  "verifier": {
+    "version": "2.1.2+portable.1",
+    "skill": "factory-verifier",
+    "sha256": "2e1eb60392689be11c5e741bf6aecccbe29ef0c2540cc1e6c91e7e3ff15c462f",
+    "probe": "verify",
+    "tools": [
+      "test",
+      "verify",
+      "regression",
+      "explore",
+      "prove"
+    ],
+    "source_sha256": "69a5d7f5d4690c4266f247a32a65ff911f4485701cae8a13c8e0b822d1fe9e19"
+  },
+  "release": {
+    "version": "2.1.0",
+    "skill": "factory-release",
+    "sha256": "9a3c556bb7ce9ffa8f587d5df4e58be30c8d10f159fd9fc74d4c5183ef619b7a",
+    "probe": "gate",
+    "tools": [
+      "gate",
+      "handoff",
+      "release",
+      "rollback"
+    ]
+  },
+  "learning": {
+    "version": "2.1.0",
+    "skill": "factory-learning",
+    "sha256": "be615c6d502a0934e77086c2da111363c0cc3ab65d6004dfca96348e40819e94",
+    "probe": "assets",
+    "tools": [
+      "reflect",
+      "learn",
+      "meditate",
+      "patterns",
+      "assets"
+    ]
+  },
+  "evolution": {
+    "version": "2.1.0",
+    "skill": "factory-evolution",
+    "sha256": "65f2b4c8f9261bf80e6fbd2ee0a3372d747b8821e3ac888ffed2562c9917953f",
+    "probe": "benchmark",
+    "tools": [
+      "evolve",
+      "experiment",
+      "benchmark",
+      "upgrade"
+    ]
+  }
+}

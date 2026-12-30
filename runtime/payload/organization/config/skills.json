@@ -1,0 +1,238 @@
+{
+  "org-init": {
+    "role": "commander",
+    "purpose": "初始化组织。"
+  },
+  "org-doctor": {
+    "role": "commander",
+    "purpose": "检查运行环境和组织健康状态。"
+  },
+  "org-status": {
+    "role": "commander",
+    "purpose": "查看组织整体状态。"
+  },
+  "agents": {
+    "role": "commander",
+    "purpose": "查看已注册 Bot 和运行实例。"
+  },
+  "skills": {
+    "role": "commander",
+    "purpose": "查看可用技能及实际调用方式。"
+  },
+  "budget": {
+    "role": "commander",
+    "purpose": "查看任务和组织资源预算。"
+  },
+  "stop": {
+    "role": "commander",
+    "purpose": "停止继续分派任务。"
+  },
+  "resume": {
+    "role": "commander",
+    "purpose": "从检查点恢复运行。"
+  },
+  "project-new": {
+    "role": "portfolio",
+    "purpose": "创建新项目。"
+  },
+  "project-register": {
+    "role": "portfolio",
+    "purpose": "注册已有项目。"
+  },
+  "project-takeover": {
+    "role": "portfolio",
+    "purpose": "理解并接管已有项目。"
+  },
+  "project-switch": {
+    "role": "portfolio",
+    "purpose": "切换当前项目。"
+  },
+  "project-status": {
+    "role": "portfolio",
+    "purpose": "查看项目状态。"
+  },
+  "project-audit": {
+    "role": "portfolio",
+    "purpose": "审查项目工程质量和现状。"
+  },
+  "project-pause": {
+    "role": "portfolio",
+    "purpose": "暂停项目。"
+  },
+  "project-archive": {
+    "role": "portfolio",
+    "purpose": "归档项目管理状态。"
+  },
+  "portfolio": {
+    "role": "portfolio",
+    "purpose": "查看全部项目。"
+  },
+  "intent": {
+    "role": "commander",
+    "purpose": "理解目标。"
+  },
+  "product": {
+    "role": "product",
+    "purpose": "生成产品需求。"
+  },
+  "how": {
+    "role": "architect",
+    "purpose": "解释代码和架构。"
+  },
+  "research": {
+    "role": "research",
+    "purpose": "研究技术方案。"
+  },
+  "critique": {
+    "role": "reviewer",
+    "purpose": "独立评估架构。"
+  },
+  "design": {
+    "role": "architect",
+    "purpose": "生成技术设计。"
+  },
+  "impact": {
+    "role": "architect",
+    "purpose": "评估修改影响范围。"
+  },
+  "plan": {
+    "role": "architect",
+    "purpose": "制定执行计划。"
+  },
+  "breakdown": {
+    "role": "architect",
+    "purpose": "生成任务依赖图。"
+  },
+  "dispatch": {
+    "role": "commander",
+    "purpose": "分派符合条件的任务。"
+  },
+  "build": {
+    "role": "builder",
+    "purpose": "执行开发任务。"
+  },
+  "fix": {
+    "role": "builder",
+    "purpose": "修复缺陷。"
+  },
+  "refactor": {
+    "role": "builder",
+    "purpose": "执行范围受控的重构。"
+  },
+  "test": {
+    "role": "verifier",
+    "purpose": "生成和运行测试。"
+  },
+  "integrate": {
+    "role": "builder",
+    "purpose": "执行模块集成。"
+  },
+  "review": {
+    "role": "reviewer",
+    "purpose": "独立代码审查。"
+  },
+  "verify": {
+    "role": "verifier",
+    "purpose": "真实功能验收。"
+  },
+  "feature-map": {
+    "role": "product",
+    "purpose": "建立用户行为地图。"
+  },
+  "regression": {
+    "role": "verifier",
+    "purpose": "执行回归测试。"
+  },
+  "explore": {
+    "role": "verifier",
+    "purpose": "执行隔离环境探索测试。"
+  },
+  "prove": {
+    "role": "verifier",
+    "purpose": "生成交付证据。"
+  },
+  "gate": {
+    "role": "release",
+    "purpose": "执行质量门禁。"
+  },
+  "decisions": {
+    "role": "secretary",
+    "purpose": "查看待决策事项。"
+  },
+  "approve": {
+    "role": "secretary",
+    "purpose": "提交范围明确的人工批准。"
+  },
+  "reject": {
+    "role": "secretary",
+    "purpose": "拒绝决策或任务。"
+  },
+  "handoff": {
+    "role": "release",
+    "purpose": "生成交付包。"
+  },
+  "release": {
+    "role": "release",
+    "purpose": "执行已授权的版本交付。"
+  },
+  "rollback": {
+    "role": "release",
+    "purpose": "准备或执行已授权的回退操作。"
+  },
+  "autopilot": {
+    "role": "commander",
+    "purpose": "启动受控自主开发。"
+  },
+  "night-shift": {
+    "role": "commander",
+    "purpose": "启动受控夜班。"
+  },
+  "morning-report": {
+    "role": "commander",
+    "purpose": "生成夜班报告。"
+  },
+  "daily-report": {
+    "role": "commander",
+    "purpose": "生成组织日报。"
+  },
+  "weekly-report": {
+    "role": "commander",
+    "purpose": "生成组织周报。"
+  },
+  "reflect": {
+    "role": "learning",
+    "purpose": "复盘任务。"
+  },
+  "learn": {
+    "role": "learning",
+    "purpose": "提取经验。"
+  },
+  "meditate": {
+    "role": "learning",
+    "purpose": "整理知识。"
+  },
+  "patterns": {
+    "role": "learning",
+    "purpose": "查看通用工程模式。"
+  },
+  "assets": {
+    "role": "learning",
+    "purpose": "查看可复用工程资产。"
+  },
+  "evolve": {
+    "role": "evolution",
+    "purpose": "分析组织改进方向。"
+  },
+  "experiment": {
+    "role": "evolution",
+    "purpose": "执行隔离改进实验。"
+  },
+  "benchmark": {
+    "role": "evolution",
+    "purpose": "执行组织基准测试。"
+  },
+  "upgrade": {
+    "role": "evolution",
+    "purpose": "应用已授权的组织改进版本。"
+  }
+}

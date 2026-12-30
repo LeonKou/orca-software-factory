@@ -1,0 +1,29 @@
+{
+  "organization": {
+    "max_parallel": 1,
+    "max_calls_day": 60,
+    "max_active": 3
+  },
+  "project": {
+    "max_parallel": 1,
+    "max_calls_day": 40
+  },
+  "task": {
+    "max_minutes": 45,
+    "max_attempts": 3,
+    "max_changed_lines": 500,
+    "max_calls": 12
+  },
+  "agent": {
+    "max_seconds": 210,
+    "max_inflight": 3
+  },
+  "night": {
+    "max_tasks": 5,
+    "max_minutes": 480,
+    "max_parallel": 1
+  },
+  "max_tokens": null,
+  "max_cost": null,
+  "flaky_retries": 2
+}

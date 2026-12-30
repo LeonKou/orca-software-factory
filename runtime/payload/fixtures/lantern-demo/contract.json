@@ -1,0 +1,256 @@
+{
+  "id": "LANTERN-001",
+  "project_id": "lantern-demo",
+  "title": "修复今日清单空白输入",
+  "goal": "仅修复提交任务允许纯空白的缺陷。校验 trim 后的标题，保留合法标题及现有界面行为，保持原格式，最小修改。",
+  "risk": "low",
+  "priority": "P2",
+  "type": "bug",
+  "allowed_paths": [
+    "index.html"
+  ],
+  "verification_profile": "offline-ui",
+  "required_evidence": [
+    "empty",
+    "positive",
+    "negative",
+    "cancel",
+    "persist",
+    "regression"
+  ],
+  "acceptance_criteria": [
+    "显示空态且无记录",
+    "新增一条，去除首尾空格",
+    "提示错误且数量保持 1",
+    "草稿清除，原记录保留",
+    "第二条通过键盘入列",
+    "勾选及统计持久化",
+    "重载后保留另一条",
+    "刷新后恢复空态"
+  ],
+  "behaviors": [
+    {
+      "id": "L01",
+      "check": "empty",
+      "entry": "首次打开",
+      "precondition": "隔离新档案",
+      "expected": "显示空态且无记录",
+      "pitfall": "只看占位符",
+      "steps": [
+        {
+          "op": "text",
+          "selector": "#empty",
+          "value": "暂时没有任务"
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "L02",
+      "check": "positive",
+      "entry": "添加按钮",
+      "precondition": "空列表",
+      "expected": "新增一条，去除首尾空格",
+      "pitfall": "只检查输入框被清空",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#title",
+          "value": "  整理验收记录  "
+        },
+        {
+          "op": "click",
+          "selector": "#add"
+        },
+        {
+          "op": "text",
+          "selector": "li span",
+          "value": "整理验收记录"
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "L03",
+      "check": "negative",
+      "entry": "空白提交",
+      "precondition": "已有一条",
+      "expected": "提示错误且数量保持 1",
+      "pitfall": "只测空串",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#title",
+          "value": "   "
+        },
+        {
+          "op": "click",
+          "selector": "#add"
+        },
+        {
+          "op": "text",
+          "selector": "#message",
+          "value": "请填写任务名称"
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "L04",
+      "check": "cancel",
+      "entry": "取消",
+      "precondition": "存在错误反馈",
+      "expected": "草稿清除，原记录保留",
+      "pitfall": "未查记录数量",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#title",
+          "value": "未提交的计划"
+        },
+        {
+          "op": "click",
+          "selector": "#cancel"
+        },
+        {
+          "op": "value",
+          "selector": "#title",
+          "value": ""
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "L05",
+      "check": "positive",
+      "entry": "回车提交",
+      "precondition": "已有一条",
+      "expected": "第二条通过键盘入列",
+      "pitfall": "只测鼠标",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#title",
+          "value": "检查回归录像"
+        },
+        {
+          "op": "press",
+          "selector": "#title",
+          "value": "Enter"
+        },
+        {
+          "op": "text",
+          "selector": "li:last-child span",
+          "value": "检查回归录像"
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "L06",
+      "check": "persist",
+      "entry": "完成并刷新",
+      "precondition": "两条待办",
+      "expected": "勾选及统计持久化",
+      "pitfall": "只看即时样式",
+      "steps": [
+        {
+          "op": "click",
+          "selector": "li:first-child input"
+        },
+        {
+          "op": "reload"
+        },
+        {
+          "op": "checked",
+          "selector": "li:first-child input",
+          "value": true
+        },
+        {
+          "op": "text",
+          "selector": "#progress",
+          "value": "已完成 1 / 2"
+        }
+      ]
+    },
+    {
+      "id": "L07",
+      "check": "regression",
+      "entry": "删除已完成项",
+      "precondition": "两条含一完成",
+      "expected": "重载后保留另一条",
+      "pitfall": "删错行仍显示成功",
+      "steps": [
+        {
+          "op": "click",
+          "selector": "li:first-child button"
+        },
+        {
+          "op": "reload"
+        },
+        {
+          "op": "text",
+          "selector": "li span",
+          "value": "检查回归录像"
+        },
+        {
+          "op": "text",
+          "selector": "#progress",
+          "value": "已完成 0 / 1"
+        }
+      ]
+    },
+    {
+      "id": "L08",
+      "check": "regression",
+      "entry": "删除最后一项",
+      "precondition": "剩一条",
+      "expected": "刷新后恢复空态",
+      "pitfall": "刷新后记录复活",
+      "steps": [
+        {
+          "op": "click",
+          "selector": "li button"
+        },
+        {
+          "op": "reload"
+        },
+        {
+          "op": "count",
+          "selector": "li",
+          "value": 0
+        },
+        {
+          "op": "text",
+          "selector": "#empty",
+          "value": "暂时没有任务"
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "max_attempts": 3,
+    "max_changed_lines": 100,
+    "max_minutes": 45
+  }
+}

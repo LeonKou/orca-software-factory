@@ -1,0 +1,242 @@
+import json
+import os
+import platform
+import shutil
+import threading
+import time
+from pathlib import Path
+from core import (ROOT, ORG, Refused, artifact, audit, clean, config, digest, encode,
+                  git, inside, meta, one, project, read, require, rows, save, task, transaction, uid)
+from scheduler.queueing import (approved, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
+from adapters.codex import invoke, structured
+from gates.driver import identity, verify_code
+
+from gates import web
+
+LOADED_DRIVER = identity()
+LOADED_WEB = web.identity()
+
+
+def location(item):
+    return meta(item['project'])/'workspaces'/f"{item['id']}-{item['attempt']}"
+
+
+def branch(item):
+    return f"ai/{item['id']}-{item['attempt']}"
+
+
+def source(item):
+    return inside(location(item),json.loads(item['contract'])['allowed_paths'][0])
+
+
+def scope(item,merged=None):
+    workspace = location(item)
+    c = validate(json.loads(item['contract']))
+    repo = project(item['project'])['root']
+    require(workspace.resolve()==workspace and git(workspace,'rev-parse','--show-toplevel')==str(workspace),'工作区不符')
+    require(git(workspace,'branch','--show-current')==branch(item),'分支不符')
+    require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'rev-parse','HEAD^')==item['base'],'版本不符')
+    require(git(repo,'rev-parse','HEAD')==(merged or item['base']) and not git(repo,'status','--porcelain'),'项目基线变化')
+    require(not git(workspace,'status','--porcelain','--ignored'),'工作区包含未验证修改')
+    require(git(workspace,'diff','--name-only',item['base'],'HEAD').splitlines()==c['allowed_paths'],'变更越界或为空')
+    added,removed,_ = git(workspace,'diff','--numstat',item['base'],'HEAD').split(chr(9))
+    require(int(added)+int(removed)<=c['budget']['max_changed_lines'] and int(removed)<=250,'BUDGET_EXCEEDED 行数或删除量')
+    path = source(item)
+    require(path.is_file() and path.stat().st_size<=70000,'变更文件无效')
+    return path
+
+
+def build(item):
+    t,p = item['id'],item['project']
+    c = json.loads(item['contract'])
+    repo = project(p)['root']
+    workspace = location(item)
+    require(workspace.resolve()==workspace and not workspace.exists(),'工作区已存在')
+    git(repo,'worktree','add','-q','-b',branch(item),str(workspace),item['base'])
+    target = source(item)
+    previous=rows("SELECT reason,evidence FROM task_events WHERE task=? AND status='NEEDS_CHANGES' ORDER BY version DESC LIMIT 1",t)
+    packet = dict(contract=c,base=target.read_text() if target.exists() else '',previous=previous)
+    if item['attempt']>1:
+        previous = dict(item,attempt=item['attempt']-1)
+        if source(previous).is_file():
+            packet['previous_source']=source(previous).read_text()
+        packet['verification']=rows("SELECT id,json_extract(details,'$.error') AS error FROM evidence WHERE task=? AND result='FAIL' ORDER BY at DESC LIMIT 1",t)
+        packet['failures']=rows('SELECT findings FROM reviews WHERE task=? ORDER BY at DESC LIMIT 1',t)
+    language='离线自包含 HTML（内联 CSS 和 JavaScript，禁外部资源）' if c['verification_profile']==web.PROFILE else 'Python 3.9 标准库'
+    result = invoke('builder',p,'交付完整 '+language+' 单文件源码，直接输出源码，勿使用 Markdown 或说明。遵守合同与预算，清晰可读，避免行尾空白。',packet,t)
+    code = result['result'].strip()
+    if code.startswith(chr(96)*3):
+        code=code.split(chr(10),1)[1].rsplit(chr(96)*3,1)[0]
+    with transaction() as db:
+        lease(db,t,item['nonce'])
+        save(target,code.rstrip()+chr(10))
+        git(workspace,'add','--',c['allowed_paths'][0])
+        git(workspace,'commit','-qm',t+' local candidate')
+        head=git(workspace,'rev-parse','HEAD')
+        db.execute('UPDATE tasks SET head=? WHERE id=?',(head,t))
+        audit(db,'builder','candidate',p,t,dict(instance=result['instance'],revision=head))
+        transition(db,t,'CODE_REVIEW','builder','候选代码提交独立审查')
+    return task(t)
+
+
+def review(item):
+    execution_guard(item)
+    path=scope(item)
+    t,p=item['id'],item['project']
+    packet=dict(contract=json.loads(item['contract']),revision=item['head'],source=path.read_text(),
+                diff=git(location(item),'diff',item['base'],'HEAD'),principles=(ROOT/'brain/principles/CORE.md').read_text())
+    answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t)
+    data=structured(answer)
+    require(data['result'] in ('PASS','FAIL','NEEDS_HUMAN') and isinstance(data['findings'],list),'审查响应无效')
+    for f in data['findings']:
+        require(f['severity'] in ('P0','P1','P2','P3') and f['location'] and f['reason'],'审查依据不完整')
+        if f['severity'] in ('P0','P1'):
+            data['result']='FAIL'
+    with transaction() as db:
+        current=execution_guard(item,db)
+        require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
+        db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
+        message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
+        if current['status']=='READY_FOR_HANDOFF' and data['result']!='PASS':
+            fail(db,t,encode(data),actor='reviewer')
+    return data
+
+
+def verify(item,explore=False):
+    execution_guard(item)
+    path=scope(item)
+    t,p=item['id'],item['project']
+    c=json.loads(item['contract'])
+    started=time.time()
+    eid=uid('E')
+    dest=meta(p)/'evidence'/(eid+'.json')
+    ui=c['verification_profile']==web.PROFILE
+    driver=web.identity() if ui else identity()
+    require(driver==(LOADED_WEB if ui else LOADED_DRIVER),'验证驱动已变更，请重启验证进程')
+    execution_guard(item)
+    result=web.verify_ui(path,c,dest.with_suffix('')) if ui else verify_code(path,c,explore)
+    scope(item)
+    result.update(project_id=p,task_id=t,attempt_id=item['attempt'],revision=item['head'],environment=platform.platform()+' bwrap Python '+platform.python_version(),execution_time=time.time()-started,command_or_action='isolated CLI regression' if not explore else 'isolated CLI exploration',artifact_path=str(dest.relative_to(ROOT)),driver=driver,contract=digest(c),source=digest(path),at=started)
+    if ui:
+        result.update(environment=platform.platform()+' bwrap Chromium '+result.get('chromium','unknown'),command_or_action='Playwright offline regression')
+        if result['result']=='PASS':
+            web.check_media(result,c)
+    with transaction() as db:
+        try:
+            current=execution_guard(item,db)
+        except Refused:
+            if ui and dest.with_suffix('').is_dir():
+                shutil.rmtree(dest.with_suffix(''))
+            raise
+        require(current['version']==item['version'] and (current['head']==item['head'] or current['status']=='CANCELLED'),'验证期间版本已变更')
+        save(dest,clean(result))
+        aid=artifact(db,p,t,'verification',dest)
+        db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
+        message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
+        if current['status']=='READY_FOR_HANDOFF' and result['result']!='PASS':
+            fail(db,t,result.get('error','回归失败'),result['artifact_path'])
+    if ui and result['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
+        handoff(t)
+    return dict(id=eid,**result)
+
+
+def gates(t,merged=None,db=None):
+    item=task(t,db)
+    c=json.loads(item['contract'])
+    checks={str(i):'BLOCKED' for i in range(1,10)}
+    report=dict(task=t,revision=item['head'],checks=checks,result='BLOCKED')
+    try:
+        validate(c)
+        checks['1']='PASS'
+        path=scope(item,merged)
+        checks['2']=checks['3']='PASS'
+        key=(t,item['attempt'],item['head'])
+        r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC LIMIT 1',*key)
+        builder=one("SELECT thread FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t)
+        require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
+        require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
+        require(digest(ROOT/r['path'])==one('SELECT digest FROM artifacts WHERE path=?',r['path'])['digest'],'审查工件变化')
+        checks['5']='PASS'
+        ev=one('SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC LIMIT 1',*key)
+        data=read(ROOT/ev['path'])
+        require(ev['project']==item['project'] and ev['result']==data['result']=='PASS' and data['exit_code']==0,'验收失败')
+        require(data==json.loads(ev['details']) and digest(ROOT/ev['path'])==ev['digest'] and ev['driver']==(web.identity() if c['verification_profile']==web.PROFILE else identity()),'证据或驱动变化')
+        require(data['project_id']==item['project'] and data['task_id']==t and data['attempt_id']==item['attempt'] and data['artifact_path']==ev['path'],'证据归属不符')
+        require(data['contract']==digest(c) and data['source']==digest(path) and data['revision']==item['head'],'证据过期')
+        checks_needed=set(c['required_evidence'])
+        if c['verification_profile']==web.PROFILE:
+            web.check_media(data,c)
+            report.update(media=data['files'],behaviors=data['behaviors'],video_check=data['video_check'],bombadil=data['bombadil'])
+        else:
+            checks_needed.update(['compile','static','whitespace'])
+        require(checks_needed<=set(data['assertions']) and data['actions'],'关键断言缺失')
+        if c['verification_profile']=='factory-cli':
+            require({'replace_failure','output_failure_retry','legal_duplicate'}<=set(data['assertions']),'缺少输出失败及合法重复创建回归')
+        checks['4']=checks['6']=checks['7']='PASS'
+        require(approved(db,item),'未授权')
+        checks['8']='PASS'
+        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF'),'禁止交付当前状态')
+        if item['status']=='READY_FOR_HANDOFF':
+            folder=meta(item['project'])/'releases'/t/item['head']
+            notes=read(folder/'notes.json')
+            require(notes['revision']==item['head'] and notes['base']==item['base'] and notes['rollback'],'交接记录版本不一致')
+            require(notes['patch']==digest(folder/'change.patch') and (folder/'change.patch').read_text()==git(location(item),'diff',item['base'],'HEAD')+chr(10),'交接补丁已变化')
+        report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
+        checks['9']='PASS'
+        report['result']='PASS'
+    except (ValueError,OSError,KeyError,TypeError) as exc:
+        report['reason']=str(exc)
+    return report
+
+
+def handoff(t):
+    item=task(t)
+    report=gates(t)
+    require(report['result']=='PASS',report.get('reason','门禁阻断'))
+    folder=meta(item['project'])/'releases'/t/item['head']
+    save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
+    save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
+    require(gates(t)['result']=='PASS','交付版本变化')
+    return str(folder)
+
+
+def run(t,night=False,cutoff=None):
+    item=claim(t,night=night,cutoff=cutoff)
+    if item['status']!='IN_PROGRESS':
+        return item
+    nonce=item['nonce']
+    stop=threading.Event()
+    def keepalive():
+        while not stop.wait(15):
+            try:
+                heartbeat(t,nonce)
+            except Refused:
+                return
+    thread=threading.Thread(target=keepalive,daemon=True)
+    thread.start()
+    try:
+        item=build(item)
+        verdict=review(item)
+        with transaction() as db:
+            lease(db,t,nonce)
+            if verdict['result']=='PASS':
+                item=transition(db,t,'VERIFYING','reviewer','独立审查通过')
+            else:
+                return fail(db,t,encode(verdict),actor='reviewer',pause=verdict['result']=='NEEDS_HUMAN')
+        evidence=verify(item)
+        with transaction() as db:
+            lease(db,t,nonce)
+            if evidence['result']!='PASS' or verdict['result']!='PASS':
+                return fail(db,t,'IMPLEMENTATION_ERROR '+evidence.get('error','审查未通过'),evidence['artifact_path'])
+        folder=handoff(t)
+        with transaction() as db:
+            lease(db,t,nonce)
+            return transition(db,t,'READY_FOR_HANDOFF','release','本地交付包已生成，未合并',folder)
+    except Exception as exc:
+        with transaction() as db:
+            if rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
+                fail(db,t,type(exc).__name__+' '+str(exc)[:300],actor='scheduler',pause='预算' in str(exc) or 'BUDGET' in str(exc))
+        raise
+    finally:
+        stop.set()
+        thread.join()

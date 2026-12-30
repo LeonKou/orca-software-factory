@@ -1,0 +1,23 @@
+{
+  "id": "secretary",
+  "model": "FAST",
+  "allowed": [
+    "packet.read",
+    "response.write"
+  ],
+  "read_scope": "current project + approved common context",
+  "write_scope": "role response only",
+  "forbidden": [
+    "direct shell",
+    "publish",
+    "approve",
+    "other project",
+    "modify policy"
+  ],
+  "skill": "factory-secretary",
+  "on_demand": [
+    "decisions",
+    "approve",
+    "reject"
+  ]
+}

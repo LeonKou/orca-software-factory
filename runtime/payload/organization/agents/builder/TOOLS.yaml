@@ -1,0 +1,24 @@
+{
+  "id": "builder",
+  "model": "CODING",
+  "allowed": [
+    "packet.read",
+    "response.write"
+  ],
+  "read_scope": "current project + approved common context",
+  "write_scope": "validated file proposal",
+  "forbidden": [
+    "direct shell",
+    "publish",
+    "approve",
+    "other project",
+    "modify policy"
+  ],
+  "skill": "factory-builder",
+  "on_demand": [
+    "build",
+    "fix",
+    "refactor",
+    "integrate"
+  ]
+}

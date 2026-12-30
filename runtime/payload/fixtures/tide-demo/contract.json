@@ -1,0 +1,213 @@
+{
+  "id": "TIDE-001",
+  "project_id": "tide-demo",
+  "title": "阅读分钟负值校验",
+  "goal": "只修复允许负分钟的缺陷，合法范围为 1 到 180 的整数，保留现有行为界面与样式，最小修改。",
+  "risk": "low",
+  "priority": "P2",
+  "type": "bug",
+  "allowed_paths": [
+    "index.html"
+  ],
+  "verification_profile": "offline-ui",
+  "required_evidence": [
+    "empty",
+    "positive",
+    "negative",
+    "cancel",
+    "persist",
+    "regression"
+  ],
+  "acceptance_criteria": [
+    "累计为零",
+    "计入 25 分钟",
+    "拒绝负值且总数不变",
+    "清空草稿，保留总数",
+    "新增 15 分钟累计为 40",
+    "拒绝 181",
+    "刷新后累计为零"
+  ],
+  "behaviors": [
+    {
+      "id": "T01",
+      "check": "empty",
+      "entry": "首次打开",
+      "precondition": "新会话",
+      "expected": "累计为零",
+      "pitfall": "残留历史时长",
+      "steps": [
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "0 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T02",
+      "check": "positive",
+      "entry": "计入按钮",
+      "precondition": "累计为零",
+      "expected": "计入 25 分钟",
+      "pitfall": "只查输入框",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#minutes",
+          "value": "25"
+        },
+        {
+          "op": "click",
+          "selector": "#save"
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "25 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T03",
+      "check": "negative",
+      "entry": "负数计入",
+      "precondition": "已有25分钟",
+      "expected": "拒绝负值且总数不变",
+      "pitfall": "只测零",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#minutes",
+          "value": "-8"
+        },
+        {
+          "op": "click",
+          "selector": "#save"
+        },
+        {
+          "op": "text",
+          "selector": "#message",
+          "value": "请输入 1 到 180 的整数"
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "25 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T04",
+      "check": "cancel",
+      "entry": "取消草稿",
+      "precondition": "有错误提示",
+      "expected": "清空草稿，保留总数",
+      "pitfall": "误将取消当作清零",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#minutes",
+          "value": "50"
+        },
+        {
+          "op": "click",
+          "selector": "#cancel"
+        },
+        {
+          "op": "value",
+          "selector": "#minutes",
+          "value": ""
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "25 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T05",
+      "check": "persist",
+      "entry": "回车计入并刷新",
+      "precondition": "已有25分钟",
+      "expected": "新增 15 分钟累计为 40",
+      "pitfall": "只检查即时值",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#minutes",
+          "value": "15"
+        },
+        {
+          "op": "press",
+          "selector": "#minutes",
+          "value": "Enter"
+        },
+        {
+          "op": "reload"
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "40 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T06",
+      "check": "negative",
+      "entry": "超过上限",
+      "precondition": "已有40分钟",
+      "expected": "拒绝 181",
+      "pitfall": "只验证负值",
+      "steps": [
+        {
+          "op": "fill",
+          "selector": "#minutes",
+          "value": "181"
+        },
+        {
+          "op": "click",
+          "selector": "#save"
+        },
+        {
+          "op": "text",
+          "selector": "#message",
+          "value": "请输入 1 到 180 的整数"
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "40 分钟"
+        }
+      ]
+    },
+    {
+      "id": "T07",
+      "check": "regression",
+      "entry": "清零",
+      "precondition": "已有40分钟",
+      "expected": "刷新后累计为零",
+      "pitfall": "仅清空显示",
+      "steps": [
+        {
+          "op": "click",
+          "selector": "#clear"
+        },
+        {
+          "op": "reload"
+        },
+        {
+          "op": "text",
+          "selector": "#total",
+          "value": "0 分钟"
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "max_attempts": 3,
+    "max_changed_lines": 100,
+    "max_minutes": 45
+  }
+}
