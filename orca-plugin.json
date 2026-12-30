@@ -1,19 +1,28 @@
 {
   "manifestVersion": 2,
   "id": "software-factory",
-  "name": "Software Factory HUD · 软件工厂",
-  "version": "1.0.1",
-  "description": "Tactical dashboard for local delivery, agents and quality. 研发组织本地控制台，查看项目、智能体与交接。演示视频 · Demo → leonkou.github.io/orca-software-factory/ · Read the README",
+  "name": "Software Factory · 软件工厂",
+  "version": "2.0.0",
+  "description": "Managed factory setup, live task board and gated delivery. Local Linux x64 engine. Requires the verified P3 component. Demo at leonkou.github.io/orca-software-factory/",
   "repository": "https://github.com/LeonKou/orca-software-factory",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "main": "worker.mjs",
   "capabilities": [
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "terminal:send"
     }
   ],
   "contributes": {
@@ -24,6 +33,13 @@
         "icon": "layers",
         "entry": "index.html",
         "ui": "html"
+      },
+      {
+        "id": "snapshot",
+        "title": "Snapshot HUD · 快照",
+        "icon": "gauge",
+        "entry": "snapshot.html",
+        "ui": "html"
       }
     ],
     "settings": [
@@ -31,8 +47,16 @@
         "key": "factoryRoot",
         "type": "string",
         "title": "Factory directory · 本地软件工厂根目录",
-        "description": "Absolute path containing dashboard/index.html. Leave blank for sample data. 填写可信工厂绝对路径，留空使用样例。",
+        "description": "Optional existing dashboard root. The live board uses the managed engine by default.",
         "default": ""
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "factory-state",
+        "icon": "layers",
+        "text": "Factory · …",
+        "tone": "neutral"
       }
     ]
   },

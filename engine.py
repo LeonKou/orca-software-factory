@@ -1,0 +1,507 @@
+"""Local factory lifecycle. Only the pinned, verified factory kit can be executed."""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+os.umask(0o077)
+ARCHIVE = 'factory-portable-2.1.0-p3-linux-x86_64.tar.gz'
+DIGEST = 'c1faf66a04291ac2244653e6ea94cfe7d725737b721ef2481ecc3d79617c1556'
+MANIFEST = 'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4'
+PREVIOUS = '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'
+INDEX = 'e1749533f0e53569291a45216f3b91de75fe6f8d9ed77c364e9f2a2e38476bb5'
+BASE = Path(sys.argv[1])
+KIT = BASE / 'portable.3'
+SITE = BASE / 'site'
+LIVE = SITE / 'live'
+REQUEST = json.load(sys.stdin)
+ACTION = REQUEST['action']
+
+
+def check(value, code):
+    if not value:
+        raise ValueError(code)
+    return value
+
+
+def plain(path):
+    check(path.is_absolute() and path == path.resolve(), 'unsafePath')
+    return path
+
+
+def document(path):
+    return json.loads(plain(path).read_text())
+
+
+def atomic(path, value):
+    plain(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as temp:
+        json.dump(value, temp, ensure_ascii=False)
+    Path(temp.name).replace(path)
+
+
+def sha(path):
+    value = hashlib.sha256()
+    with plain(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def run(*args, timeout=120, text=False, stdin=None, cwd=BASE):
+    cmd = list(map(str, args))
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, input=stdin or '', text=True, timeout=timeout)
+    if proc.returncode:
+        raise ValueError((proc.stderr or proc.stdout or 'commandFailed').strip()[:1200])
+    return proc.stdout.strip() if text else json.loads(proc.stdout)
+
+
+def status(stage):
+    print(json.dumps({'stage': stage}), flush=True)
+
+
+def validate_kit(root):
+    check(sha(root/'SHA256SUMS') == INDEX, 'integrity')
+    entries = {'SHA256SUMS'}
+    for line in (root/'SHA256SUMS').read_text().splitlines():
+        digest, name = line.split('  ', 1)
+        check(sha(root/name) == digest, 'integrity')
+        entries.add(name)
+    check(entries == {str(p.relative_to(root)) for p in root.rglob('*') if not p.is_dir() or p.is_symlink()}, 'integrity')
+
+
+class DirectOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise ValueError('source')
+
+
+def obtain(source):
+    if KIT.exists():
+        validate_kit(KIT)
+        return
+    check(source, 'source')
+    status('checking')
+    with tempfile.TemporaryDirectory(dir=BASE) as folder:
+        temp = Path(folder)
+        target = temp / 'engine.tgz'
+        if source.startswith('https://'):
+            from urllib.parse import urlparse
+            url = urlparse(source)
+            check(url.hostname and not (url.username or url.password or url.query or url.fragment), 'source')
+            stream = urllib.request.build_opener(DirectOnly()).open(source, timeout=45)
+        else:
+            path = plain(Path(source))
+            check(path.is_file(), 'source')
+            stream = path.open('rb')
+        with stream, target.open('xb') as output:
+            while True:
+                block = stream.read(1024*1024)
+                if not block:
+                    break
+                check(output.tell()+len(block) <= 169816968, 'integrity')
+                output.write(block)
+        check(sha(target) == DIGEST, 'integrity')
+        status('unpacking')
+        with tarfile.open(target, 'r:gz') as archive:
+            for member in archive:
+                parts = Path(member.name).parts
+                check(member.isfile() and parts[0]=='factory-portable' and '..' not in parts, 'integrity')
+                path = temp/member.name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as stream, path.open('xb') as output:
+                    shutil.copyfileobj(stream, output)
+                path.chmod(0o700 if member.mode & 0o111 else 0o600)
+        stage = temp/'factory-portable'
+        validate_kit(stage)
+        stage.rename(KIT)
+
+
+def verify_live(root, allow_previous=False):
+    check(plain(root.parent/'.factory-site').read_text() == 'factory-portable-v1', 'site')
+    release = root/'data/release.json'
+    digest = sha(release)
+    check(digest == MANIFEST or (allow_previous and digest == PREVIOUS), 'version')
+    for name, expected in document(release).items():
+        if not name.startswith('tools/') or ACTION in ('dispatch','review','verify','explore','handoff','gate','export','merge-request','record-merge'):
+            check(sha(root/name)==expected, 'integrity')
+    for name in ['data/org.db','data/platform.json','reports/organization/native.json','dashboard/index.html']:
+        plain(root/name)
+    return digest
+
+
+def deploy(action, site, *args):
+    check(sha(KIT/'deploy') == 'b03ca9e2e6804a089dc72907f48da18d3e5604dc6032fc2c72224c1eaa8345f6', 'integrity')
+    check(sha(KIT/'manifest.json') == MANIFEST, 'integrity')
+    return run(KIT/'deploy', action, plain(site), *args, timeout=480)
+
+
+def cli(root, *args):
+    return run(root/'ai-org', *args, timeout=2900, cwd=root)
+
+
+def setup(source):
+    obtain(source)
+    status('installing')
+    if LIVE.exists():
+        verify_live(LIVE)
+    deploy('init', SITE)
+    status('verifying')
+    verify_live(LIVE)
+    skills = deploy('stage-skills',SITE)
+    health = deploy('doctor',SITE)
+    cli(LIVE,'dashboard')
+    return {'release':health['package'], 'health':health['health'], 'roles':skills['roles'],
+            'changed':len(skills['changed']), 'tools':health['locked_tools'], 'host':health['host']}
+
+
+def query(db, sql, *args):
+    return [dict(row) for row in db.execute(sql,args)]
+
+
+@contextlib.contextmanager
+def database(root):
+    path=plain(root/'data/org.db')
+    check(path.is_file(),'site')
+    with contextlib.ExitStack() as stack:
+        if root not in (LIVE, BASE/'rehearsal/live'):
+            # SQLite may write a WAL index even for mode=ro. Open a stable private copy.
+            scratch=Path(stack.enter_context(tempfile.TemporaryDirectory(dir=BASE)))
+            wal=plain(path.with_name('org.db-wal'))
+            def versions():
+                return [(p,s.st_ino,s.st_size,s.st_mtime_ns) for p in (path,wal) if p.exists() for s in [p.stat()]]
+            before=versions()
+            for source,_,size,_ in before:
+                check(source.is_file() and size<=512*1024*1024,'site')
+                shutil.copyfile(source,scratch/source.name)
+            check(before==versions(),'busy')
+            path=scratch/path.name
+        db=stack.enter_context(contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)))
+        db.row_factory=sqlite3.Row
+        db.execute('PRAGMA query_only=1')
+        yield db
+
+
+def board(root, cursor):
+    path=plain(root/'data/org.db')
+    with database(root) as db:
+        db.execute('BEGIN')
+        org = query(db,'SELECT stopped,created FROM organizations')[0]
+        projects = query(db,'SELECT id,name,status FROM projects ORDER BY priority,id')
+        tasks = query(db,"""SELECT id,project,status,version,attempt,priority,risk,head,updated,
+            substr(json_extract(contract,'$.title'),1,200) title,
+            (SELECT actor FROM task_events WHERE task=tasks.id ORDER BY id DESC LIMIT 1) actor
+            FROM tasks ORDER BY updated DESC""")
+        last = db.execute('SELECT coalesce(max(id),0) FROM task_events').fetchone()[0]
+        epoch = hashlib.sha256((str(path)+str(path.stat().st_ino)+str(org['created'])).encode()).hexdigest()[:20]
+        seen = cursor.get('id',-1) if cursor.get('epoch') == epoch else -1
+        baseline = not isinstance(seen,int) or seen < 0 or seen > last
+        events = [] if baseline else query(db,"""SELECT e.id,e.task,t.project,e.actor,e.at,e.previous,e.status,e.version,e.attempt,
+            (SELECT id FROM agent_instances i WHERE i.task=e.task AND i.role=e.actor AND i.started<=e.at ORDER BY started DESC LIMIT 1) instance
+            FROM task_events e JOIN tasks t ON e.task=t.id WHERE e.id>? ORDER BY e.id LIMIT 150""",seen)
+        recent = query(db,"""SELECT e.id,e.task,t.project,e.actor,e.at,e.previous,e.status,e.version
+            FROM task_events e JOIN tasks t ON e.task=t.id ORDER BY e.id DESC LIMIT 10""") if baseline else []
+        position = events[-1]['id'] if events else last
+        roles = query(db,'SELECT id FROM agents ORDER BY rowid')
+        active = query(db,"SELECT id,role,task,project FROM agent_instances WHERE state='RUNNING'")
+        decisions = query(db,"SELECT id,project,task,level,operation,status FROM decisions WHERE status IN ('PENDING','DEFERRED')")
+        leases = db.execute('SELECT count(*) FROM task_locks').fetchone()[0]
+        quality = query(db,"SELECT count(*) total,coalesce(sum(result='PASS'),0) passed FROM evidence")[0]
+    backend = root/'data/platform.json'
+    mode = document(backend).get('platform') if backend.exists() else None
+    ledger = document(root/'reports/organization/native.json')
+    pending=[]
+    for ready in (root/'data/native-jobs').glob('job-*/ready'):
+        if ready.is_fifo() and (ready.parent/'request.json').is_file() and re.fullmatch('job-[a-f0-9]{16}',ready.parent.name):
+            job=document(ready.parent/'request.json')['request']
+            if job['deadline']>time.time():
+                pending.append({'id':ready.parent.name,'task':job['task'],'role':job['role']})
+    return dict(recent=recent,pending=pending,epoch=epoch,id=position,more=position<last,baseline=baseline,events=events,projects=projects,tasks=tasks,
+                decisions=decisions,leases=leases,stopped=bool(org['stopped']),roles=[r['id'] for r in roles],active=active,
+                registered=sum(bool(v.get('registered')) for v in ledger.values()),quality=quality,backend=mode)
+
+
+def details(root, task):
+    with database(root) as db:
+        task_info=query(db,'SELECT id,project,status,base,head,contract FROM tasks WHERE id=?',task)[0]
+        contract=json.loads(task_info.pop('contract'))
+        return dict(task_info,goal=contract['goal'],criteria=contract['acceptance_criteria'],
+            timeline=query(db,'SELECT id,actor,status,at,reason FROM task_events WHERE task=? ORDER BY id DESC',task),
+            reviews=query(db,'SELECT result,instance,findings,revision FROM reviews WHERE task=? ORDER BY at DESC',task),
+            evidence=query(db,'SELECT result,profile,revision,a.path FROM evidence e JOIN artifacts a ON e.artifact=a.id WHERE e.task=? ORDER BY e.at DESC',task))
+
+
+def clone_project(root, project, source):
+    check(re.fullmatch('[a-z][a-z0-9-]{1,48}',project) and project not in ('registry','templates','tide-demo'),'projectPath')
+    origin=plain(Path(source))
+    check(origin.is_dir() and (origin/'.git').is_dir() and BASE not in origin.parents, 'projectPath')
+    dest=plain(root/'examples'/project)
+    git=['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','protocol.allow=never','-c','protocol.file.allow=always']
+    check(plain(origin/'.git').is_dir() and run(*git,'-C',origin,'rev-parse','--show-toplevel',text=True)==str(origin),'projectPath')
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=root/'examples') as tmp:
+            stage=Path(tmp)/'repo'
+            run(*git,'clone','--quiet','--no-local','--no-tags','--single-branch',origin,stage,text=True)
+            run(*git,'-C',stage,'config','factory.source',origin,text=True)
+            run(*git,'-C',stage,'remote','remove','origin',text=True)
+            stage.rename(dest)
+    check(run(*git,'-C',dest,'config','factory.source',text=True)==str(origin),'projectPath')
+    cli(root,'project-register',project,dest)
+    cli(root,'project-audit',project)
+    return cli(root,'project-resume',project)
+
+
+def bots(root):
+    cli_path=shutil.which('orca') or shutil.which('orca-ide')
+    check(cli_path,'cliMissing')
+    records=run(cli_path,'bot','list','--json')['result']['bots']
+    profile=plain(Path(os.environ['ORCA_USER_DATA_PATH']))
+    homes={}
+    for home in (profile/'bots').glob('*'):
+        if home.is_symlink() or not (home/'bot.json').is_file():
+            continue
+        identity=document(home/'bot.json')['id']
+        homes[identity]=str(home)
+    return [{'id':r['id'],'name':r['name'],'home':homes[r['id']]} for r in records
+            if r.get('paused') is False and r['id'] in homes]
+
+
+def native_binding(root):
+    assignments=REQUEST['mapping']
+    skills=document(root/'organization/config/role-skills.json')
+    check(set(assignments)==set(skills) and len(set(assignments.values()))==12,'mapping')
+    inventory={r['id']:r['home'] for r in bots(root)}
+    mapping={}
+    for role,bot in assignments.items():
+        home=Path(check(inventory.get(bot),'mapping'))
+        # Bot homes are user-owned. Never copy, replace or delete external skills.
+        skill=plain(home/'skills'/('factory-'+role)/'SKILL.md')
+        check(skill.is_file() and sha(skill)==skills[role]['sha256'],'skill:'+role)
+        mapping[role]={'id':bot,'home':str(home)}
+    return dict(platform='orca',cli=shutil.which('orca') or shutil.which('orca-ide'),codex=check(shutil.which('codex'),'cliMissing'),
+                bots=mapping,executor=check(REQUEST.get('executor') in ('codex','native'),'mapping') and REQUEST['executor'])
+
+
+def bind(root, cfg):
+    with tempfile.TemporaryDirectory(dir=BASE) as tmp:
+        path=Path(tmp)/'binding.json'
+        atomic(path,cfg)
+        run(root/'platform','probe',path,cwd=root)
+        result=run(root/'platform','bind',path,cwd=root)
+        check(len(cli(root,'capability-test'))==12,'mapping')
+        return result
+
+
+def transfer(action):
+    validate_kit(KIT)
+    project=REQUEST['project']
+    check(re.fullmatch('[a-z][a-z0-9-]{1,48}',project),'projectPath')
+    path=plain(Path(REQUEST['path']))
+    check(path.is_file() and path.stat().st_size<4100000,'site')
+    # Inspect and import the same bytes, even if the source changes mid-operation.
+    with tempfile.TemporaryDirectory(dir=BASE) as folder:
+        copy=Path(folder)/'transfer.json'
+        shutil.copyfile(path,copy)
+        args=[SITE,copy,'--project',project]
+        report=run(KIT/'state','inspect',*args)
+        if action=='inspectTransfer':
+            return report
+        check(report['sha256']==REQUEST['name'],'integrity')
+        operation='import' if action=='importTransfer' else 'rollback'
+        return run(KIT/'state',operation,*args,timeout=480)
+
+
+def verify_binding(root):
+    cfg=document(root/'data/platform.json')
+    if cfg['platform']=='ade':
+        adapter=plain(root/'data/opencode/bridge.py')
+        check(cfg['cli']==str(adapter) and sha(adapter)==sha(Path(__file__).with_name('opencode_adapter.py')),'integrity')
+        binary=check(shutil.which('opencode'),'cliMissing')
+        check(document(adapter.parent/'provider.json')['binary']==str(Path(binary).resolve()),'integrity')
+    else:
+        check(cfg['platform']=='orca' and cfg['cli']==(shutil.which('orca') or shutil.which('orca-ide')) and cfg.get('codex')==shutil.which('codex'),'integrity')
+    return cfg
+
+
+def operate(root):
+    action=ACTION
+    task=REQUEST.get('task','')
+    if action=='botSkill':
+        role=REQUEST['role']
+        skills=document(root/'organization/config/role-skills.json')
+        check(role in skills,'mapping')
+        source=plain(root/'organization/skills'/('factory-'+role)/'SKILL.md')
+        check(sha(source)==skills[role]['sha256'],'integrity')
+        return {'role':role,'sha256':skills[role]['sha256'],'text':source.read_text()}
+    if action=='bots':
+        return bots(root)
+    if action=='bind':
+        return bind(root,native_binding(root))
+    if action=='opencode':
+        if (root/'data/platform.json').exists():
+            check(verify_binding(root)['platform']=='ade','binding')
+        from opencode_adapter import configure
+        return bind(root,configure(root,REQUEST.get('model','')))
+    if action in ('verify','explore','handoff') and (root/'data/platform.json').exists():
+        verify_binding(root)
+    if action in ('askBot','receiveBot','collect','probe','review','dispatch'):
+        check((root/'data/platform.json').exists(),'binding')
+        cfg=verify_binding(root)
+    if action=='askBot':
+        check(cfg['platform']=='orca' and REQUEST['role'] in cfg['bots'],'mapping')
+        check(re.fullmatch('run_[a-zA-Z0-9_-]+',REQUEST['run']),'runId')
+        check(re.fullmatch('[a-z][a-z0-9-]{1,48}',REQUEST['project']),'projectPath')
+        check(0<len(REQUEST['goal'].strip())<=2000,'contract')
+        return run(root/'platform','orca-send',REQUEST['role'],REQUEST['project'],REQUEST['goal'],REQUEST['run'],cwd=root)
+    if action=='receiveBot':
+        check(re.fullmatch('native-[a-f0-9]{16}',REQUEST['job']),'jobId')
+        return run(root/'platform','orca-receive',REQUEST['job'],cwd=root)
+    if action=='probe':
+        return run(root/'platform','probe',cwd=root)
+    if action=='example':
+        project='tide-demo'
+        config=plain(root/'examples/tide-demo/.git/config')
+        check(not config.exists() or '[factory]' not in config.read_text(),'projectPath')
+        item=cli(root,'project-new',project)
+        repo=plain(root/'examples'/project)
+        check(item['root']==str(repo),'projectPath')
+        source=root/'fixtures/tide-demo/index.html'
+        dest=plain(repo/'index.html')
+        if not dest.exists():
+            check(not any(x.name!='.git' for x in repo.iterdir()),'projectPath')
+            shutil.copyfile(source,dest)
+        check(sha(source)==sha(dest),'projectPath')
+        git=['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','commit.gpgSign=false','-c','user.name=Software Factory','-c','user.email=local@factory.invalid','-C',repo]
+        if run(*git,'status','--porcelain',text=True):
+            run(*git,'add','--','index.html',text=True)
+            run(*git,'commit','-qm','Isolated example','--','index.html',text=True)
+        return cli(root,'enqueue',root/'fixtures/tide-demo/contract.json')
+    if action=='import':
+        return clone_project(root,REQUEST['project'],REQUEST['path'])
+    if action=='enqueue':
+        contract=REQUEST['contract']
+        check(isinstance(contract,dict) and contract.get('id'),'contract')
+        with tempfile.TemporaryDirectory(dir=BASE) as tmp:
+            path=Path(tmp)/'contract.json'
+            atomic(path,contract)
+            return cli(root,'enqueue',path)
+    if action in ('stop','resume','recover','org-doctor','dashboard'):
+        return cli(root,action)
+    if action=='resumeTask':
+        return cli(root,'resume',task)
+    if action in ('dispatch','review','verify','explore','gate','handoff','merge-request','pause','cancel'):
+        if action in ('dispatch','review') and cfg.get('executor')=='native':
+            run_id=REQUEST.get('run','')
+            check(re.fullmatch('run_[a-zA-Z0-9_-]+',run_id),'runId')
+            os.environ['FACTORY_ORCA_RUN']=run_id
+        return cli(root,action,task)
+    if action=='collect':
+        check(re.fullmatch('job-[a-f0-9]{16}',REQUEST['job']),'jobId')
+        return run(root/'platform','collect',REQUEST['job'],cwd=root)
+    if action=='export':
+        file=REQUEST['file']
+        check(file in ('change.patch','notes.json'),'media')
+        info=details(root,task)
+        check(info['status']=='READY_FOR_HANDOFF' and cli(root,'gate',task)['result']=='PASS','media')
+        folder=plain(root/'projects'/info['project']/'releases'/task/info['head'])
+        check(root/'projects' in folder.parents,'media')
+        path=plain(folder/file)
+        check(path.stat().st_size<=512*1024,'media')
+        return {'text':path.read_text()}
+    if action=='record-merge':
+        return cli(root,action,task,REQUEST['commit'])
+    raise ValueError('unknown')
+
+
+def main():
+    plain(BASE)
+    check(BASE.name=='factory' and BASE.parent.parent.name=='plugins-data','unsafePath')
+    check(BASE.stat().st_uid==os.getuid() and not BASE.stat().st_mode&0o077,'unsafePath')
+    root=plain(Path(REQUEST.get('root') or LIVE))
+    if ACTION=='media':
+        import base64
+        task=REQUEST['task']
+        record=details(root,task)['evidence']
+        evidence=next((row for row in record if row['path']==REQUEST['file']),None)
+        check(evidence,'media')
+        path=plain(root/evidence['path'])
+        check(root/'projects' in path.parents and path.suffix=='.json','media')
+        report=document(path)
+        check(report['task_id']==task,'media')
+        if REQUEST.get('video'):
+            path=plain(path.with_suffix('')/'session.webm')
+            check(report['files']['session.webm']['path']==str(path.relative_to(root)),'media')
+        offset=REQUEST.get('offset',0)
+        size=path.stat().st_size
+        check(type(offset)==int and 0<=offset<size<=32*1024*1024,'media')
+        with path.open('rb') as stream:
+            stream.seek(offset)
+            return dict(size=size,bytes=base64.b64encode(stream.read(384*1024)).decode())
+    if ACTION=='board':
+        return board(root,REQUEST.get('cursor',{}))
+    if ACTION=='details':
+        return details(root,REQUEST['task'])
+    if ACTION not in ('collect','stop'):
+        lock=plain(BASE/'operation.lock').open('a')
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('busy')
+    if ACTION=='install':
+        return setup(REQUEST.get('source'))
+    if ACTION=='exercise':
+        validate_kit(KIT)
+        lab=plain(BASE/'rehearsal')
+        if lab.exists():
+            check((lab/'.lab').is_file() and (lab/'live/reports/organization/portable-test.json').is_file(),'labIncomplete')
+            return run(KIT/'review',lab)
+        deploy('init',lab)
+        deploy('stage-skills',lab)
+        status('rehearsal')
+        run(KIT/'exercise',lab,text=True,timeout=600)
+        return run(KIT/'review',lab)
+    if ACTION=='resetLab':
+        lab=plain(BASE/'rehearsal')
+        check((lab/'.factory-site').read_text()=='factory-portable-v1','site')
+        shutil.rmtree(lab)
+        return {'reset':True}
+    if ACTION in ('upgrade','backup','rollback'):
+        check(root==LIVE,'readOnly')
+        verify_live(root,True)
+        validate_kit(KIT)
+        name=REQUEST['name']
+        check(re.fullmatch('[a-zA-Z0-9_-]{1,64}',name),'snapshotName')
+        result=deploy(ACTION,SITE,name)
+        if ACTION=='upgrade':
+            deploy('stage-skills',SITE)
+        cli(root,'dashboard')
+        return result
+    check(root==LIVE,'readOnly')
+    verify_live(root)
+    if ACTION in ('inspectTransfer','importTransfer','undoTransfer'):
+        return transfer(ACTION)
+    try:
+        return operate(root)
+    finally:
+        if ACTION not in ('bots','botSkill','probe','dashboard','export','collect'):
+            cli(root,'dashboard')
+
+
+if __name__=='__main__':
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    try:
+        result=main()
+        print(json.dumps({'result':result},ensure_ascii=False))
+    except Exception as exc:
+        print(json.dumps({'error':str(exc)[:1500]},ensure_ascii=False))
+        sys.exit(1)

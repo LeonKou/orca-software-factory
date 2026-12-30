@@ -8,42 +8,42 @@
 
 Recorded with synthetic data. Watch concurrent cursors update the dashboard, open quality details and restore the original snapshot.
 
-A Chinese-language tactical command panel for Orca. Inspect projects, agent verification, delivery queues, decisions, evidence, knowledge, improvement proposals, reports and settings. Open **index.html** directly in a modern browser for the offline sample. Press **启动演示** to animate two to four updates every 1.35–1.95 seconds. Press **停止演示** to restore the snapshot.
+## Factory 2.0 · Review build / 审查版
 
-面向 Orca 的研发组织本地控制台。下载后双击 **index.html** 即可浏览合成样例。点击 **启动演示**，并发光标将操作概览、质量指标、组织与项目状态。点击 **停止演示** 恢复原值。演示数据只存在于当前页面内存中。
+This branch adds a managed P3 execution site, a live five-column board, an isolated rehearsal and the original Snapshot HUD. The public catalog still points to the v1.0.1 snapshot viewer. The linked video shows that viewer's synthetic demo. Both HTML panels open directly in a browser. Choose **Demo** to see synthetic data. English, 简体中文, 日本語 and 한국어 are available in the language picker. Task titles, source diagnostics, contracts and evidence retain their original language.
 
-## Install · 安装
+本分支提供托管工厂、五列实时看板、隔离验收和原快照控制台。当前商店稳定版 v1.0.1 提供快照查看功能，页首为该版合成数据演示。直接打开 **index.html** 或 **snapshot.html** 可离线查看界面，点击演示后才载入合成数据。原始合同、证据和引擎原文按源记录显示。
 
-Requires Orca Desktop 1.4.246 or later with plugin support. In Settings → Plugins, search for **Software Factory HUD**, **软件工厂** or **leonkou.software-factory** in the community catalog. For a direct install, run the command below and review Orca's approval prompt. Open the layers icon in the right sidebar.
+### Install from Orca / 在 Orca 中安装
 
-在支持插件的 Orca 桌面版中，可在设置 → 插件搜索上述名称。也可以直接执行以下命令，核对发布者和权限后按本机提示确认，从右侧栏打开软件工厂。
+1. Use a plugin-enabled Orca Desktop (manifest minimum 1.4.248). For the private offline edition, extract the supplied ZIP. In **Settings → Plugins**, install the **software-factory** folder and approve the trusted worker after reviewing the source and permissions. Keep the archive beside this folder. A local folder install and a Git install can have distinct publisher identities and separate data. Use the same source for upgrades.
+2. Orca starts the resident worker on enable. It checks its installation identity, probes the machine, verifies the archive and embedded file hashes, initializes an owned database, stages 12 role skills, checks 127 tool files and generates the dashboard. **Setup** shows the result. A missing component or a failed check blocks setup. Supply the authorized archive path or a direct HTTPS URL there and retry. HTTPS requests require explicit confirmation and reject redirects, URL credentials and query strings.
+3. The required Linux x86-64 component is `factory-portable-2.1.0-p3-linux-x86_64.tar.gz`, 169,816,968 bytes. SHA-256 `c1faf66a04291ac2244653e6ea94cfe7d725737b721ef2481ecc3d79617c1556`. It is separately supplied to authorized operators. The public source tree omits this component pending redistribution review. A public Git install alone therefore requires a component source.
+4. P3 pins Python 3.9.19, SQLite 3.34.1 with JSON1, Git 2.47.3, Node 22.20.0, glibc 2.34 and bubblewrap 0.6.3 with working namespaces. Allow at least 8 GiB of free space. The host must also support atomic directory exchange, hard links, fontconfig and Asia/Shanghai zone data. Windows, macOS and unsupported architectures can use the snapshot viewer and offline demo. Execution requires an eligible Linux host. This review build has no remote-node relay or system package installer.
 
-`orca plugin install LeonKou/orca-software-factory@v1.0.1 --json`
+私有离线包解压后，在 Orca 插件页选择 **software-factory** 子目录，保留同级 P3 文件。审阅权限并启用后，常驻工作进程自动校验组件、创建站点和任务库、暂存 12 个技能、检查工具与生成快照。**安装与接入** 显示缺失项，可补充授权的本地归档绝对路径或 HTTPS 直链重试。公开源码包需要另行提供上述组件，P3 尚待外发审查。Windows 等平台可看快照和显式演示，执行需在符合锁定版本及沙箱要求的 Linux x64 宿主上进行。
 
-To add this repository as a custom catalog, run `orca plugin catalog add LeonKou/orca-software-factory --ref main --json`, review the source and follow the confirmation shown by Orca. Then search in Plugins. 自定义目录与 Git 安装任选一种。请按本机返回的指纹确认。
+### Run a workflow / 操作流程
 
-## Local factory · 本机接入
+- **Setup → Run isolated acceptance** runs two examples with synthetic role replies, real browser actions, recordings, fault exploration and an independent review program. Open **Rehearsal** to inspect the separate database. Reset discards the rehearsal site. The normal board reads committed task events, follows a database-specific cursor, and catches up after reconnecting. A refreshed baseline and idle polls produce no artificial work. Only events with a recorded actor receive an actor cursor.
+- **Agents & skills** lists the twelve role proposals and staged skills. In an Orca bot chat, request an offer for each missing bot and accept each card personally. The plugin API has no bot-creation method. Use **Discover local bots** to see destination paths. Save each matching skill as `skills/factory-ROLE/SKILL.md` in its chosen bot home using the desktop file dialog. Review existing files before saving. Select 12 distinct enabled identities and choose **Verify & bind**. The P3 Orca adapter pins Orca CLI 1.4.326 and Codex 0.173.0. Binding verifies identities and skill hashes. It leaves native replies unverified until real round trips. A site's binding is fixed. **Ask selected bot** includes project context and requires an authorized run. Save the request ID and use **Receive reply** on the same site.
+- **OpenCode** is an alternative binding on a fresh site. A pre-existing OpenCode 1.x CLI and an available model are required. For a local OpenAI-compatible endpoint at `http://127.0.0.1:11434/v1` enter `local/MODEL_ID`. Each request gets a dedicated role agent, isolated data directories, tool-deny permissions, a deadline and a correlated receipt. Verify model availability separately. Model requests can send project context to the chosen provider and incur costs.
+- **Import project** clones a local Git repository's committed branch into plugin storage and runs registration and audit. Use **New task** to load a P3 contract JSON or create the isolated UI example. P3 supports scoped single-file CLI and offline HTML workflows. In a task, choose **Dispatch & review**. Native execution requires an authorized Orca run ID and a separate **Collect reply** for the builder and reviewer. Inspect review findings, verification JSON and recordings. Rework returns to the board. A handoff requires all nine gates. Save the patch and notes from its task before removing the plugin.
+- **Decisions** opens a local Factory terminal after confirmation. Switch to it and manually confirm the operation and ID. Merging is an owner action. Recording an existing merge requires time-limited approval, the matching two parents, accepted tree and the commit at the managed repository's HEAD. The plugin never types owner approval or pushes changes to your original repository.
+- **Setup → Attach read-only** connects an existing compatible factory root with a task database. **Snapshot HUD** also supports v1 HTML dashboards through the **Factory directory** setting. Generate or refresh an external snapshot with `./ai-org dashboard`. For a managed transfer, register the same project and base tree first, stop dispatch, inspect a P3 logical export, review its SHA-256 and import it. Contracts require fresh approval. Undo is available before further writes.
 
-1. In an existing HUD-compatible factory run `./ai-org dashboard`. 在已接入 HUD 模板的软件工厂根目录生成只读快照。
-2. In plugin settings set **Factory directory** to that trusted absolute directory. 将工厂根目录的绝对路径填入插件设置，留空使用样例。The panel reads `dashboard/index.html` there and checks for regenerated snapshots every five seconds while visible. Click refresh to re-read. Refreshing the standalone page reloads the file.
-3. To try a local connection with synthetic data, copy this repository's `index.html` to `dashboard/index.html` under an empty test directory and select that directory. 使用空测试目录和合成快照也可验证接入。
+先用 **安装与接入 → 运行隔离验收** 验证双项目，切到 **隔离验收** 查看证据。正式运行从 **智能体与技能** 选择平台。Orca 的新增 Bot 需由 Bot 聊天发起提议并由主人逐张确认，按面板列出的路径保存对应技能，选定 12 个独立身份再核验绑定。登记与原生回执分别核验。OpenCode 可在新站点绑定本地模型。绑定后依次导入 Git 项目、冻结任务、派工、复审、核对录像与异常测试、申请审批、保存交付件。审批必须由主人切到新建的本地终端输入。既有实例支持只读接入，也可用停派后的 P3 逻辑导出在同基线项目上迁入合同并重走审批。
 
-The public package contains the viewer and synthetic examples. Bring your own factory runtime and data. The HTML contract is illustrated by the sample's `main[data-snapshot]`, ten sections and stable `data-key` attributes on metrics, folds and projects. Keep the markup and replace the text with escaped local values. The first five cards are project count, verified/total agents, active leases, handoffs and decisions. The two folds show quality and organization state. Project rows use a stable project key, stack, delivery fraction, timestamp and status. All times are displayed as supplied in Shanghai time.
+### Storage, recovery and permissions / 恢复与卸载
 
-公开包提供查看器与合成示例，工厂运行时和真实数据由本机提供。可参照示例中的十个分区制作兼容快照。保留结构和稳定标识，替换并转义业务文本。工厂更新后再次生成快照，插件将比较变化并播放动画。审批、调度和交付仍通过工厂原有授权入口执行。
+The worker runs under your account. It uses settings and storage for the site and locale, workspace access to identify a local approval target and terminal permission to open the approval command. The installed engine, cloned projects, database, lab, receipts, temporary files and local recovery copies live under Orca's `plugins-data/<plugin-key>/factory`. **Maintenance** stops dispatch, checks health, recovers leases and manages named backups, upgrades and rollback. Stop dispatch before a version change. A rolled-back older engine requires a compatible version or another verified upgrade. Keep the original installation source and export any needed handoff or backup outside that directory before uninstalling.
 
-## Access · 权限
+Orca's standard uninstall removes the installed code and its plugin data. Disable stops the worker while retaining data. Orca supplies no dedicated plugin uninstall callback. User-created bots, exported skills, external projects, existing installations, chosen output files, model accounts and installer downloads remain user-owned. Remove a bot or saved skill separately only if you created it for this site and have no further use for it.
 
-Orca runs the Node worker under your account with full host access. It uses `settings:own` to read one path. Its code reads the selected snapshot (up to 16 MiB) and requested linked reports and project evidence (up to 32 MiB each). It checks paths against the configured directory and streams bounded chunks. JSON, PNG and WebM have in-panel previews. ZIP and BIN files use Orca's save dialog on supported desktops. The plugin makes no network calls, executes no factory commands and collects no telemetry. Native HTML, CSS, JavaScript and Node built-ins only.
+**维护与恢复** 支持停派、健康检查、租约恢复、命名快照、升级与回滚。标准卸载会删除插件代码和托管数据，包括克隆、任务库、验收站点和内部备份。请提前保存所需交付件和备份。外部项目、已接入实例、用户单独创建的 Bot、另存的技能与安装包由用户管理。禁用会保留站点。
 
-Orca 以当前账户权限运行受信任的 Node 工作进程。插件读取自身设置中的目录，只读加载快照及其关联的报告和证据。单份快照上限 16 MiB，单个附件 32 MiB。可预览 JSON、图片、录像，ZIP 和 BIN 通过桌面端另存为。页面使用原生 HTML、CSS 和 JavaScript，零构建依赖。
+### Verification / 验证边界
 
-## Verification · 验证
+Run `orca plugin validate . --json`, `orca plugin check . --json` and `orca plugin test . --json`. The review build has been exercised with a worker harness, real P3 sites, Chromium and the OpenCode CLI with an isolated synthetic model. Desktop installation, native bot registration and live model calls still require an authorized desktop acceptance run. The previous release remains available at [v1.0.1](https://github.com/LeonKou/orca-software-factory/releases/tag/v1.0.1).
 
-- `orca plugin validate . --json`
-- `orca plugin check . --json`
-- `orca plugin test . --json`
-
-The tests use temporary synthetic files. View **index.html** to exercise the HTML frame in a browser. 测试使用临时合成数据。界面可直接在浏览器中验证。
-
-![Parallel cursor simulator running on synthetic data](images/demo.png)
+本版已在隔离宿主测试框架中运行真实 P3、Chromium 和 OpenCode CLI，模型回复使用隔离测试服务。桌面安装卸载、真实原生 Bot 和在线模型仍需在获准的桌面环境验收。

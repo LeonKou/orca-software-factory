@@ -4,7 +4,34 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as main from './worker.mjs'
 
-test('starts with sample data and no filesystem setting', async () => {
+test('refuses an uninstalled profile, separates host-owned data and detects unsupported hosts', () => {
+  const profile = tmpdir()
+  const key = 'local.software-factory'
+  const path = join(profile,'plugins',key,'a'.repeat(64))
+  const linux = main.hostLayout(path,profile,'linux','x64')
+  assert.equal(linux.base,join(profile,'plugins-data',key,'factory'))
+  assert.equal(linux.supported,true)
+  for(const system of ['win32','darwin'])assert.equal(main.hostLayout(path,profile,system,'x64').supported,false)
+  assert.equal(main.hostLayout(path,profile,'linux','arm64').supported,false)
+  assert.equal(main.hostLayout(join(profile,'workspace'),profile).blocked,'profile')
+  assert.equal(main.hostLayout(path,undefined).blocked,'profile')
+})
+
+test('requires confirmation and persists only a supported locale', async () => {
+  const worker = await mountWorker(main, {host:mockHost({settings:{factoryRoot:''}})})
+  try {
+    assert.equal(await worker.request('factory.preference',{}),'en')
+    await worker.request('factory.language',{language:'ko'})
+    assert.equal(await worker.request('factory.preference',{}),'ko')
+    await assert.rejects(worker.request('factory.language',{language:'bogus'}))
+    await assert.rejects(worker.request('factory.action',{action:'install'}))
+    await assert.rejects(worker.request('factory.action',{action:'dispatch',confirmed:true,task:'BAD'}))
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('reports a missing snapshot with no filesystem setting', async () => {
   const worker = await mountWorker(main, { host: mockHost({ settings:{factoryRoot:''} }) })
   assert.deepEqual(await worker.request('factory.read', {}), { sample:true })
   await worker.deactivate()
