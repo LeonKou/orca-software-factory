@@ -1,0 +1,50 @@
+{
+  "manifestVersion": 2,
+  "id": "software-factory",
+  "name": "Software Factory HUD · 软件工厂",
+  "version": "1.0.0",
+  "description": "Tactical command dashboard for local software delivery, agents, quality and handoffs. 研发组织本地控制台，查看项目、智能体、质量与交接，支持并发演示。",
+  "repository": "https://github.com/LeonKou/orca-software-factory",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "factory",
+        "title": "Software Factory · 软件工厂",
+        "icon": "layers",
+        "entry": "index.html",
+        "ui": "html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "factoryRoot",
+        "type": "string",
+        "title": "Factory directory · 本地软件工厂根目录",
+        "description": "Absolute path containing dashboard/index.html. Leave blank for sample data. 填写可信工厂绝对路径，留空使用样例。",
+        "default": ""
+      }
+    ]
+  },
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Software Factory HUD · 项目与智能体核验概览 / synthetic sample"
+  },
+  "screenshots": [
+    {
+      "path": "images/demo.png",
+      "alt": "Simulated parallel updates in the dashboard · 并发光标演示"
+    }
+  ]
+}

@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研发组织 · 控制台</title>
+<style>
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --bg: #060911;
+  --cyan: #00F0FF;
+  --green: #00FF9D;
+  --gold: #FFB800;
+  --muted: #8fa9bf;
+  --edge: rgba(99,179,213,.22);
+  --mono: 'JetBrains Mono','Fira Code',monospace;
+  --spring: cubic-bezier(.34,1.56,.64,1);
+  --gap: clamp(10px,1.1vw,18px);
+  --glass: rgba(13,20,36,.75);
+  font: 14px/1.55 system-ui,sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #eaf6ff;
+  background: var(--bg);
+  scrollbar-color: #285269 var(--bg);
+}
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 52% -15%,#0c40522e,transparent 55%),
+    linear-gradient(#03637614 1px,transparent 1px),linear-gradient(90deg,#03637614 1px,transparent 1px),var(--bg);
+  background-size: auto,32px 32px,32px 32px,auto;
+  background-attachment: fixed;
+  min-height: 100vh;
+  overflow-wrap: anywhere;
+}
+body::after { content:'';position:fixed;inset:0;background:repeating-linear-gradient(transparent 0 3px,#04142316 3px 4px);pointer-events:none;z-index:10 }
+header,nav,main,footer,#notice { width:min(94%,1480px);margin:auto }
+header,.identity,.tools,.source,button,nav,h2,summary,footer,.radar-title,.legend,.eyebrow { display:flex;align-items:center }
+header { padding:24px 0 19px;gap:16px;justify-content:space-between;flex-wrap:wrap }
+.identity { gap:15px }
+#logo { width:54px;height:54px;filter:drop-shadow(0 0 9px #00f0ff4a) }
+h1,h2,h3,p,pre { margin:0 }
+h1 { margin-top:3px;font-size:clamp(21px,2vw,29px);line-height:1.25;letter-spacing:.045em;font-weight:650 }
+em,i { font-style:normal }
+em,.eyebrow i { color:var(--cyan) }
+.eyebrow,.source,.tools,button,time,small,code,pre,.state,.stats strong,.tech,.progress,.preview,.legend,.radar-title span,.counter,.ghost,.lane-title,.column-head,.tag,footer { font-family:var(--mono);font-variant-numeric:tabular-nums }
+.eyebrow { font-size:10px;letter-spacing:.17em;color:#8cb6c7;gap:9px }
+.tools { gap:10px;flex-wrap:wrap }
+.source { display:grid;grid-template-columns:auto auto;gap:2px 13px;align-items:center;margin-right:10px }
+.source .state { grid-row:span 2 }
+.source time { font-size:13px;color:#dcecf7 }
+.source small { color:var(--muted);font-size:10px;letter-spacing:.13em }
+button { justify-content:center;gap:9px;color:var(--cyan);background:#00f0ff0a;border:1px solid #00dce579;min-height:38px;padding:0 16px;cursor:pointer;font-weight:600;letter-spacing:.06em;border-radius:3px }
+button:hover,button:focus-visible { box-shadow:0 0 18px #00f0ff25,inset 0 0 18px #00f0ff16;background:#00f0ff18 }
+:focus-visible { outline:2px solid var(--cyan);outline-offset:2px }
+#refresh { padding:0;width:38px;border-color:var(--edge);color:#bad2de;background:#101c2b }
+#demo { background:linear-gradient(115deg,#00f0ff20,#0a2732);box-shadow:inset 0 0 15px #00f0ff09,0 0 10px #00f0ff0c }
+#demo[aria-pressed=true] { color:var(--gold);border-color:var(--gold);background:#ffb80015 }
+[data-icon] { width:18px;height:18px;display:inline-flex;flex:none }
+[data-icon] canvas { width:100%;height:100% }
+nav { gap:clamp(20px,2.6vw,44px);position:sticky;top:0;z-index:9;padding:0 3px;background:#070f1bef;backdrop-filter:blur(16px);white-space:nowrap;overflow-x:auto;scrollbar-width:none;border-block:1px solid var(--edge) }
+nav::-webkit-scrollbar { display:none }
+a { color:#56dce4;text-underline-offset:4px;text-decoration:none }
+a:hover { color:white;text-decoration:underline }
+nav a { display:flex;gap:8px;align-items:center;padding:14px 0 13px;color:#9bb0c4;transition:color .18s;flex:none }
+nav a:hover,nav a[aria-current] { color:var(--cyan);text-decoration:none }
+nav a [data-icon] { width:16px;height:16px }
+#track { position:absolute;bottom:0;left:0;height:2px;background:var(--cyan);box-shadow:0 -2px 13px 2px #00f0ff75;transition:transform .35s var(--spring),width .28s;pointer-events:none }
+main { display:grid;grid-template-columns:minmax(0,1.9fr) minmax(310px,1fr);gap:0 var(--gap);padding-bottom:30px }
+section { grid-column:1/-1;min-width:0;scroll-margin-top:60px }
+#s1 { grid-column:1 }
+h2,.radar-title { gap:11px;font-size:17px;font-weight:650;letter-spacing:.06em;padding:22px 0 13px;line-height:1.5 }
+h2::before,.radar-title::before { content:'';width:4px;height:16px;transform:skew(-14deg);background:var(--cyan);box-shadow:6px 0 #00f0ff50,0 0 9px #00f0ff66;margin-right:4px }
+h2::after { content:attr(data-label);color:#6f92a9;font:10px var(--mono);letter-spacing:.15em }
+.stats,.lanes,.folds,.media { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--gap) }
+article,details,.radar {
+  position:relative;min-width:0;border:1px solid var(--edge);border-radius:4px;
+  background:var(--glass);backdrop-filter:blur(12px);box-shadow:inset 0 1px #9edcff06,0 6px 15px #0002;
+  --accent: var(--cyan);
+}
+article::before,details::before,.radar::before {
+  content:'';position:absolute;pointer-events:none;inset:-1px;z-index:1;opacity:.6;
+  --line:linear-gradient(var(--accent) 0 0);
+  background:var(--line) left top,var(--line) left top,var(--line) right top,var(--line) right top,var(--line) left bottom,var(--line) left bottom,var(--line) right bottom,var(--line) right bottom;
+  background-size:9px 1px,1px 9px;background-repeat:no-repeat;
+}
+.stats article { padding:16px 19px 13px;background:linear-gradient(120deg,color-mix(in srgb,var(--accent) 5%,transparent),transparent 70%),var(--glass);overflow:visible }
+.stats article:nth-child(2) { --accent:var(--green) }
+.stats article:nth-child(n+4) { --accent:var(--gold) }
+.stats article>span { display:flex;align-items:center;gap:10px;font-size:14px;font-weight:500;letter-spacing:.04em;color:#bbd0df }
+.stats [data-icon],.fold [data-icon] { color:var(--accent);filter:drop-shadow(0 0 5px color-mix(in srgb,var(--accent) 30%,transparent)) }
+.stats strong { display:block;position:relative;width:fit-content;font-size:clamp(29px,2.8vw,43px);line-height:1.2;margin-top:10px;color:var(--accent);text-shadow:0 0 17px color-mix(in srgb,var(--accent) 23%,transparent);letter-spacing:-.035em }
+.stats .denom { font-size:.56em;font-weight:400;opacity:.62;letter-spacing:0 }
+.gauge { position:absolute;right:7%;bottom:17%;width:31%;height:32px;color:var(--accent);opacity:.8 }
+.folds { grid-template-columns:repeat(2,minmax(0,1fr));margin-top:var(--gap);align-items:start }
+button:disabled { opacity:.55;cursor:wait }
+summary { position:relative;gap:12px;cursor:pointer;list-style:none;min-height:49px;padding:12px 17px;color:#d7e7f4;transition:background .2s }
+summary::-webkit-details-marker { display:none }
+summary::after { content:'';display:block;width:6px;height:6px;flex:none;border-right:1.5px solid #83aabf;border-bottom:1.5px solid #83aabf;transform:rotate(45deg);transition:transform .25s var(--spring);margin:-3px 2px 0 auto }
+details[open]>summary::after { transform:rotate(225deg);margin-top:3px }
+summary:hover,details[open]>summary { background:#0f334775;color:#fff }
+summary b { font-weight:550 }
+.preview { margin-left:auto;font-size:12px;color:#a5bfce }
+.fold summary::after { margin-left:6px }
+.state { color:var(--green);background:#00ff9d0b;border:1px solid #00ff9d36;border-radius:3px;display:inline-flex;align-items:center;gap:7px;padding:4px 9px;font-size:11px;line-height:1.25;letter-spacing:.055em;font-weight:600;white-space:nowrap;vertical-align:middle;width:fit-content }
+.state::before,.legend i { content:'';height:5px;width:5px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;display:inline-block }
+.state.busy { color:var(--cyan);border-color:#00f0ff44;background:#00f0ff0a }
+.state.warn { color:var(--gold);border-color:#ffb80050;background:#ffb8000a }
+.projects { border:1px solid var(--edge);border-radius:4px;background:var(--glass);overflow:hidden }
+.project { border:0;border-radius:0;border-top:1px solid #6397b12e;background:transparent;box-shadow:none;backdrop-filter:none }
+.project::before,article details::before { display:none }
+.project summary,.column-head { display:grid;grid-template-columns:minmax(145px,1.55fr) minmax(120px,1.12fr) .65fr .98fr 114px 10px;gap:10px;padding:13px 18px;align-items:center }
+.column-head { background:#10243780;color:#86a5ba;font-size:11px;padding-block:10px;letter-spacing:.04em }
+.project b { display:grid;grid-template-columns:34px auto;column-gap:11px;align-items:center;line-height:1.4;font-size:15px;color:#eff8ff }
+.project b i { grid-row:span 2;width:34px;height:34px;padding:7px;color:var(--cyan);background:#00f0ff0b;border:1px solid #00f0ff30;border-radius:5px }
+.project:nth-of-type(2n) b i { color:#8aaaff;border-color:#829afe4a;background:#6a81ff12 }
+.project:nth-of-type(3n) b i { color:var(--gold);border-color:#ffb8003a;background:#ffb8000e }
+.project:nth-of-type(4n) b i { color:var(--green);border-color:#00ff9d3a;background:#00ff9d0e }
+.project small { grid-column:2;color:#7897ad;font-size:11px;font-weight:400;margin-top:2px }
+.tech,time,.progress { font-size:12px;color:#a6c2d6 }
+.progress { color:#daefff }
+.progress::after { content:'';display:block;width:80%;height:3px;margin-top:5px;background:linear-gradient(90deg,var(--cyan) var(--ready),#1d384f var(--ready)) }
+code { display:block;color:#80a5b9;font-size:12px;padding:10px 1px;white-space:pre-wrap }
+code::before { content:'› ';color:var(--cyan) }
+aside { grid-column:2;grid-row:2;min-width:0;display:flex;flex-direction:column }
+.radar-title span { color:var(--green);font-size:11px;letter-spacing:.1em;margin-left:auto }
+.radar { position:relative;flex:1;min-height:300px;margin-bottom:39px;overflow:hidden;background:radial-gradient(ellipse,#06384280,transparent 68%),var(--glass) }
+.radar canvas { position:absolute;inset:0;width:100%;height:100% }
+.legend { position:absolute;bottom:12px;left:16px;right:16px;justify-content:space-between;color:var(--muted);font-size:11px }
+.legend i { color:var(--green);margin-right:6px }
+.legend .pending { color:var(--gold) }
+.lanes>article,.media>article { padding:14px;min-width:0 }
+.lanes>article { color:#bfd7e7;font-family:var(--mono) }
+article details { background:#0b2635;border-color:#275063;margin:10px 0 0 }
+article summary { min-height:35px;padding:9px;font:12px var(--mono) }
+.lanes article:has(details[open]) { grid-column:1/-1 }
+section>details,section>p { margin:8px 0 }
+p { color:#aac4d6;padding:4px 0 }
+pre { font-size:12px;color:#acdbdf;background:#050d17b0;padding:14px;white-space:pre-wrap;overflow:auto;max-height:410px;border-top:1px solid var(--edge) }
+.media { grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)) }
+.media a { display:inline-block;padding:3px 6px;background:#112f42;margin:4px 0;font:12px var(--mono) }
+video,img { display:block;width:100%;max-height:68vh;object-fit:contain;margin:10px auto }
+video { aspect-ratio:14/9;background:#091423 }
+footer { justify-content:space-between;border-top:1px solid var(--edge);color:var(--muted);padding:10px 0 24px;font-size:11px }
+#notice { color:var(--gold);padding:12px 0 }
+dialog { color:white;background:#0a1423;border:1px solid #23758c;width:min(92%,960px);max-height:90vh }
+dialog::backdrop { background:#030610c9 }
+dialog button { margin-left:auto }
+#ghosts { pointer-events:none;position:fixed;inset:0;z-index:9999;overflow:hidden }
+.ghost,.ripple,.trail { position:absolute;top:0;left:0;will-change:transform,opacity }
+.ghost { color:var(--cyan);transform-origin:0 0;filter:drop-shadow(0 0 6px #00f0ff9e) }
+.ghost::before { content:'';display:block;width:22px;height:26px;background:#c6ffff;clip-path:polygon(0 0,100% 56%,56% 61%,31% 100%) }
+.ghost span { display:block;position:absolute;left:14px;top:19px;padding:3px 7px;background:#072535ed;border:1px solid currentColor;font-size:10px;font-weight:700;letter-spacing:.05em;white-space:nowrap;border-radius:2px }
+.ghost.left span { left:auto;right:3px }
+.ripple { border:2px solid var(--cyan);box-shadow:0 0 12px var(--cyan),inset 0 0 8px var(--cyan);border-radius:50%;height:44px;width:44px;margin:-22px }
+.trail { width:7px;height:7px;background:var(--cyan);border-radius:50%;box-shadow:0 0 11px var(--cyan) }
+.sweep { position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;overflow:hidden;box-shadow:inset 0 0 22px #00f0ff29,inset 0 0 0 1px #00f0ffa8 }
+.sweep::after { content:'';display:block;width:40%;height:100%;border-block:2px solid var(--cyan);background:linear-gradient(105deg,transparent,#00f0ff25,transparent);animation:sweep .6s ease-out forwards }
+@keyframes sweep { from { transform:translateX(-105%) } to { transform:translateX(260%) } }
+@media(max-width:1180px) {
+  .project summary,.column-head { grid-template-columns:1.45fr .68fr 1fr 110px 9px;padding-inline:12px }
+  .tech,.column-head span:nth-child(2) { display:none }
+  .gauge { width:24% }
+  nav { gap:22px }
+}
+@media(max-width:940px) {
+  main { display:block }
+  .radar { height:310px;flex:auto;margin-bottom:0 }
+  .stats article { padding:13px }
+  .gauge { width:24%;height:23px }
+  .stats article:nth-child(2) .gauge { display:none }
+  .lanes { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)) }
+  .identity { gap:10px }
+  .source { gap:3px 8px;margin:0 }
+  .source time { font-size:11px }
+  .source small { font-size:9px }
+  #logo { width:44px;height:44px }
+  .tools { gap:7px }
+  .tools button { padding:0 10px }
+}
+@media(max-width:740px) {
+  header { padding:15px 0 12px;gap:13px }
+  .tools { width:100%;justify-content:space-between }
+  .source { margin-right:auto }
+  .stats { grid-template-columns:repeat(6,minmax(0,1fr)) }
+  .stats article { grid-column:span 2;padding:12px 11px }
+  .stats article:nth-child(n+4) { grid-column:span 3 }
+  .stats article>span { font-size:13px;gap:6px }
+  .stats strong { font-size:28px;margin-top:5px }
+  .folds { grid-template-columns:1fr }
+  .fold summary { min-height:45px;padding:10px 12px;gap:9px }
+  .project summary,.column-head { grid-template-columns:1fr 60px 105px 9px;gap:8px }
+  .project time,.column-head span:nth-child(4) { display:none }
+  nav a { padding:12px 0;font-size:13px }
+  h2,.radar-title { padding:16px 0 10px;font-size:16px }
+  .eyebrow { font-size:9px }
+  footer { flex-wrap:wrap }
+}
+@media(max-width:500px) {
+  .project summary,.column-head { grid-template-columns:minmax(0,1fr) 41px 88px 8px;padding:11px 9px;gap:5px }
+  .project b { font-size:13px;grid-template-columns:27px auto;column-gap:7px }
+  .project b i { width:27px;height:27px;padding:4px }
+  .project small { font-size:10px }
+  .state { font-size:10px;letter-spacing:0;gap:5px;padding:4px 6px }
+  .project .state { font-size:9px;padding:4px 5px }
+  .tools button { min-height:33px;font-size:12px;gap:5px;padding-inline:8px }
+  #refresh { width:32px }
+  .source { gap:2px 6px }
+  .source time { font-size:10px;max-width:105px }
+  .source small { display:none }
+  .source .state { grid-row:auto }
+  .gauge { height:18px }
+  .stats article>span { font-size:12px }
+  .stats [data-icon] { width:15px;height:15px }
+  .stats strong { font-size:25px }
+  .fold summary { font-size:13px }
+  .preview { font-size:10px }
+  .column-head { font-size:10px }
+  .column-head span:nth-child(3) { font-size:9px;letter-spacing:0 }
+  .identity { gap:9px }
+  #logo { width:39px;height:39px }
+  .ghost span { font-size:9px }
+}
+@media(max-width:360px) {
+  .stats article { padding:10px 7px }
+  .stats article>span { gap:4px }
+  .tools { gap:4px }
+  .source time { max-width:70px }
+  .project b { display:block }
+  .project b i,.gauge,.fold i { display:none }
+  .project small { display:block }
+  .project summary,.column-head { grid-template-columns:minmax(0,1fr) 38px 80px 8px }
+  h1 { font-size:18px }
+  .eyebrow { font-size:8px;letter-spacing:.07em }
+}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="identity"><canvas id="logo" width="112" height="112" aria-hidden="true"></canvas>
+    <div><div class="eyebrow">SOFTWARE FACTORY <i>//</i> TACTICAL HUD</div><h1>研发组织 <em>·</em> 本地控制台</h1></div>
+  </div>
+  <div class="tools">
+    <div class="source"><span class="state" id="mode">样例数据</span><time id="stamp">2026-06-18 10:30:00</time><small>上海时间</small></div>
+    <button id="refresh" title="重新读取快照" aria-label="重新读取快照"><i data-icon="refresh"></i></button>
+    <button id="demo" aria-pressed="false"><i data-icon="play"></i><span>启动演示</span></button>
+  </div>
+</header>
+<nav aria-label="控制台导航"><a href="#s0">概览</a><a href="#s1">项目</a><a href="#s2">任务看板</a><a href="#s3">角色与实例</a><a href="#s4">决策中心</a><a href="#s5">验证证据</a><a href="#s6">知识库</a><a href="#s7">组织进化</a><a href="#s8">报告</a><a href="#s9">运行设置</a><i id="track"></i></nav>
+<div id="notice" role="alert" hidden></div>
+<main data-snapshot="2026-06-18 10:30:00"><section id="s0"><h2>概览</h2><div class="stats"><article data-key="metric-0"><span>项目</span><strong>4</strong></article><article data-key="metric-1"><span>原生问答</span><strong>10/12</strong></article><article data-key="metric-2"><span>运行租约</span><strong>3</strong></article><article data-key="metric-3"><span>待交接</span><strong>7</strong></article><article data-key="metric-4"><span>待决策</span><strong>2</strong></article></div><div class="folds"><details class="fold" data-key="quality"><summary><b>经营与质量指标</b><span class="preview">首次验收 87.5%</span></summary><pre>{
+  "首次验收通过率": 0.875,
+  "本地待交接": 7,
+  "样本说明": "Synthetic sample · 示例数据"
+}</pre></details><details class="fold" data-key="organization"><summary><b>组织状态</b><span class="preview"><span class="state">ACTIVE</span></span></summary><pre>{
+  "id": "sample-studio",
+  "stopped": false
+}</pre></details></div></section><section id="s1"><h2>项目</h2><div class="projects"><details class="project" data-key="p-atlas-tools"><summary><b>Atlas Tools<small>atlas-tools</small></b><span class="tech">Python / CLI</span><span class="progress">2/3</span><time>06-18 10:24</time><span class="state">ACTIVE</span></summary><pre>{
+  "project_id": "atlas-tools",
+  "name": "Atlas Tools",
+  "status": "ACTIVE",
+  "stack": "Python / CLI"
+}</pre></details><details class="project" data-key="p-orbit-lab"><summary><b>Orbit Lab<small>orbit-lab</small></b><span class="tech">Node / JS</span><span class="progress">3/4</span><time>06-18 10:17</time><span class="state">ACTIVE</span></summary><pre>{
+  "project_id": "orbit-lab",
+  "name": "Orbit Lab",
+  "status": "ACTIVE",
+  "stack": "Node / JS"
+}</pre></details><details class="project" data-key="p-daybreak"><summary><b>晨光 · 日程<small>daybreak</small></b><span class="tech">HTML / CSS</span><span class="progress">1/3</span><time>06-18 09:54</time><span class="state">SYNCING</span></summary><pre>{
+  "project_id": "daybreak",
+  "name": "晨光 · 日程",
+  "status": "SYNCING",
+  "stack": "HTML / CSS"
+}</pre></details><details class="project" data-key="p-grove-notes"><summary><b>林间 · 笔记<small>grove-notes</small></b><span class="tech">Web / JS</span><span class="progress">1/2</span><time>06-18 09:43</time><span class="state">ACTIVE</span></summary><pre>{
+  "project_id": "grove-notes",
+  "name": "林间 · 笔记",
+  "status": "ACTIVE",
+  "stack": "Web / JS"
+}</pre></details></div><code>./ai-org dashboard</code></section><section id="s2"><h2>任务看板</h2><div class="lanes"><article>待规划 · 0</article><article>开发中 · 2<details><summary>AT-03</summary><pre>{
+  &quot;task&quot;: &quot;AT-03&quot;,
+  &quot;phase&quot;: &quot;开发中&quot;
+}</pre></details><details><summary>OR-04</summary><pre>{
+  &quot;task&quot;: &quot;OR-04&quot;,
+  &quot;phase&quot;: &quot;开发中&quot;
+}</pre></details></article><article>验证中 · 1<details><summary>GR-02</summary><pre>{
+  &quot;task&quot;: &quot;GR-02&quot;,
+  &quot;phase&quot;: &quot;验证中&quot;
+}</pre></details></article><article>等待审批 · 2<details><summary>DB-02</summary><pre>{
+  &quot;task&quot;: &quot;DB-02&quot;,
+  &quot;phase&quot;: &quot;等待审批&quot;
+}</pre></details><details><summary>DB-03</summary><pre>{
+  &quot;task&quot;: &quot;DB-03&quot;,
+  &quot;phase&quot;: &quot;等待审批&quot;
+}</pre></details></article><article>已合并 · 0</article></div></section><section id="s3"><h2>角色与实例</h2><details><summary>Agent 01 · lead · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;lead&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 02 · design · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;design&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 03 · data · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;data&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 04 · product · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;product&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 05 · ux · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;ux&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 06 · systems · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;systems&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 07 · build · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;build&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 08 · review · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;review&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 09 · test · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;test&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 10 · release · 已核验</summary><pre>{
+  &quot;role&quot;: &quot;release&quot;,
+  &quot;verified&quot;: true
+}</pre></details><details><summary>Agent 11 · docs · 待核验</summary><pre>{
+  &quot;role&quot;: &quot;docs&quot;,
+  &quot;verified&quot;: false
+}</pre></details><details><summary>Agent 12 · support · 待核验</summary><pre>{
+  &quot;role&quot;: &quot;support&quot;,
+  &quot;verified&quot;: false
+}</pre></details></section><section id="s4"><h2>决策中心</h2><details><summary>审批与历史</summary><pre>[
+  &quot;DB-02&quot;,
+  &quot;DB-03&quot;
+]</pre></details></section><section id="s5"><h2>验证证据</h2><details><summary>验收记录</summary><pre>{
+  &quot;task&quot;: &quot;AT-01&quot;,
+  &quot;result&quot;: &quot;PASS&quot;
+}</pre></details></section><section id="s6"><h2>知识库</h2><details><summary>项目经验</summary><pre>[
+  &quot;示例 · 保留离线验收记录&quot;
+]</pre></details></section><section id="s7"><h2>组织进化</h2><details><summary>改进提案</summary><pre>[
+  &quot;示例 · 缩短验证等待时间&quot;
+]</pre></details></section><section id="s8"><h2>报告</h2><details><summary>交接摘要</summary><pre>{
+  &quot;ready&quot;: 7
+}</pre></details></section><section id="s9"><h2>运行设置</h2><details><summary>连接本地快照</summary><pre>{
+  &quot;factoryRoot&quot;: &quot;Settings → Plugins → Software Factory → Factory directory&quot;,
+  &quot;refresh&quot;: &quot;./ai-org dashboard&quot;
+}</pre></details></section></main>
+<footer><code>./ai-org dashboard</code><span>上海时间 · UTC+08:00</span></footer>
+<div id="ghosts" aria-hidden="true"></div>
+<dialog><form method="dialog"><button>关闭 ×</button></form><h3></h3><div id="preview"></div></dialog>
+<script>
+'use strict'
+const $ = (selector, root = document) => root.querySelector(selector)
+const all = (selector, root = document) => Array.from(root.querySelectorAll(selector))
+const iconPaths = {
+  grid: 'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',
+  folder: 'M2 6Q2 4 4 4H10L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18ZM3 10H21',
+  lanes: 'M3 4H21V20H3ZM9 4V20M15 4V20M6 8V12M12 8V15M18 8V10',
+  people: 'M3 20V18Q3 13 9 13T15 18V20M13 7A4 4 0 1 1 5 7A4 4 0 1 1 13 7M16 4Q22 7 16 10M18 14Q22 15 21 20',
+  fork: 'M12 21V14L5 8V3M12 14L19 8V3M2 6L5 3L8 6M16 6L19 3L22 6',
+  shield: 'M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12L11 15L16 9',
+  book: 'M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20',
+  trend: 'M2 18L9 11L13 15L22 5M15 5H22V12',
+  report: 'M5 2H14L20 8V22H5ZM14 2V8H20M9 12H16M9 16H14',
+  settings: 'M3 6H8M12 6H21M3 17H14M18 17H21M8 3H12V9H8ZM14 14H18V20H14Z',
+  message: 'M3 4H21V17H10L5 21V17H3ZM7 9H17M7 13H12',
+  pulse: 'M1 12H6L10 3L14 21L18 12H23',
+  box: 'M12 2L22 7V17L12 22L2 17V7ZM2 7L12 12L22 7M12 12V22M7 4.5L17 9.5',
+  clock: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 15',
+  refresh: 'M21 4V10H15M3 20V14H9M21 10A9 9 0 0 0 4 8M3 14A9 9 0 0 0 20 16',
+  play: 'M6 3L21 12L6 21Z', stop: 'M5 5H19V19H5Z',
+  terminal: 'M3 5L10 12L3 19M12 19H21',
+  sun: 'M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12M12 1V4M12 20V23M1 12H4M20 12H23M5 5L3 3M19 19L21 21M5 19L3 21M19 5L21 3',
+  waves: 'M2 7Q7 3 12 7T22 7M2 12Q7 8 12 12T22 12M2 17Q7 13 12 17T22 17'
+}
+function paintIcon(node, name) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 72
+  node.replaceChildren(canvas)
+  const ctx = canvas.getContext('2d')
+  ctx.scale(3, 3)
+  ctx.lineWidth = 1.75
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.strokeStyle = ctx.fillStyle = getComputedStyle(node).color
+  const path = new Path2D(iconPaths[name])
+  if (name === 'play' || name === 'stop') ctx.fill(path)
+  else ctx.stroke(path)
+}
+function icon(node, name) {
+  const item = document.createElement('i')
+  item.dataset.icon = name
+  item.setAttribute('aria-hidden', 'true')
+  node.prepend(item)
+  paintIcon(item, name)
+}
+function drawLogo() {
+  const ctx = $('#logo').getContext('2d')
+  ctx.scale(2, 2)
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#00f0ff'
+  ctx.stroke(new Path2D('M5 17L28 4L51 17V39L28 52L5 39ZM5 17L28 30L51 17M28 30V52'))
+  ctx.fillStyle = '#00f0ff'
+  ctx.fill(new Path2D('M12 17L28 8L44 17L28 26ZM9 23L24 32V45L9 36Z'))
+  ctx.fillStyle = '#00ff9d'
+  ctx.fill(new Path2D('M32 32L47 23V29L32 38ZM32 41L47 32V36L32 45Z'))
+}
+function gauge(article, value) {
+  let canvas = $('.gauge', article)
+  if (!canvas) {
+    canvas = document.createElement('canvas')
+    canvas.className = 'gauge'
+    canvas.width = 160
+    canvas.height = 64
+    canvas.setAttribute('aria-hidden', 'true')
+    article.append(canvas)
+  }
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, 160, 64)
+  const [count, max = 12] = value.split('/').map(Number)
+  ctx.fillStyle = getComputedStyle($('strong', article)).color
+  for (let i = 0; i < 12; i++) {
+    const height = 10 + i * 4
+    ctx.globalAlpha = i < count / max * 12 ? .9 : .19
+    ctx.fillRect(i * 13 + 2, 62 - height, 7, height)
+  }
+}
+function progress(row) {
+  const meter = $('.progress', row)
+  const [ready, count] = meter.textContent.split('/').map(Number)
+  meter.style.setProperty('--ready', (count ? 100 * ready / count : 0) + '%')
+  meter.title = '待交接及已完成 / 任务总数'
+}
+function drawRadar() {
+  const canvas = $('.radar canvas')
+  if (!canvas || !canvas.clientWidth) return
+  const width = canvas.clientWidth
+  const height = canvas.clientHeight
+  const dpr = Math.min(devicePixelRatio, 2)
+  canvas.width = width * dpr
+  canvas.height = height * dpr
+  const ctx = canvas.getContext('2d')
+  ctx.scale(dpr, dpr)
+  const [verified, total] = $('.stats article:nth-child(2) strong').textContent.split('/').map(Number)
+  const agents = all('#s3 details>summary').map(node => node.textContent.split(' · '))
+  const roles = agents.map(parts => parts[1])
+  const radius = Math.min(width * .316, (height - 59) * .408)
+  const center = [width / 2, (height - 24) / 2]
+  ctx.translate(...center)
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+  const circle = (x, y, r) => {
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+  }
+  const line = (x, y, endX, endY) => {
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(endX, endY)
+    ctx.stroke()
+  }
+  ctx.strokeStyle = '#25465e'
+  for (const scale of [.49, .73, 1, 1.08]) {
+    circle(0, 0, radius * scale)
+    ctx.stroke()
+  }
+  for (let i = 0; i < 120; i++) {
+    const angle = i * Math.PI / 60
+    const x = Math.cos(angle) * radius
+    const y = Math.sin(angle) * radius
+    ctx.strokeStyle = i % 5 ? '#1c4653' : '#2c8093'
+    line(x * 1.03, y * 1.03, x * 1.07, y * 1.07)
+  }
+  const sweep = ctx.createConicGradient(-1.2, 0, 0)
+  sweep.addColorStop(0, '#00f0ff00')
+  sweep.addColorStop(.18, '#00f0ff33')
+  sweep.addColorStop(.181, '#00f0ff00')
+  ctx.fillStyle = sweep
+  circle(0, 0, radius)
+  ctx.fill()
+  const mono = getComputedStyle($('#stamp')).fontFamily
+  for (let i = 0; i < total; i++) {
+    const angle = i * 2 * Math.PI / total - Math.PI / 2
+    const x = Math.cos(angle) * radius
+    const y = Math.sin(angle) * radius
+    ctx.strokeStyle = '#265d68'
+    line(x * .49, y * .49, x, y)
+    const passed = !demo && agents[i] ? agents[i][2]?.includes('已核验') : i < verified
+    const color = passed ? '#00ff9d' : '#ffb800'
+    ctx.fillStyle = color
+    ctx.shadowBlur = 12
+    ctx.shadowColor = color
+    circle(x, y, 3.6)
+    ctx.fill()
+    ctx.shadowBlur = 0
+    ctx.strokeStyle = color + '66'
+    circle(x, y, 6.8)
+    ctx.stroke()
+    ctx.font = '10px ' + mono
+    ctx.textAlign = Math.abs(x) < 1 ? 'center' : x > 0 ? 'left' : 'right'
+    ctx.fillStyle = '#9ab9cf'
+    const label = width < 355 || total > 14 ? String(i + 1).padStart(2, '0') : (roles[i] || 'AGT-' + (i + 1)).toUpperCase()
+    ctx.fillText(label, x * 1.15, y * 1.19, Math.max(43, width / 2 - Math.abs(x * 1.15) - 5))
+  }
+  ctx.fillStyle = '#091925'
+  circle(0, 0, radius * .47)
+  ctx.fill()
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#00f0ff'
+  ctx.font = 'bold ' + Math.round(radius * .27) + 'px ' + mono
+  ctx.fillText(verified + '/' + total, 0, -6)
+  ctx.fillStyle = '#87acbe'
+  ctx.font = '10px ' + mono
+  ctx.fillText('VERIFIED', 0, 15)
+  $('.legend').replaceChildren()
+  for (const [name, number] of [['已核验', verified], ['待核验', total - verified]]) {
+    const item = document.createElement('span')
+    item.textContent = name + '  ' + number
+    const dot = document.createElement('i')
+    if (name === '待核验') dot.className = 'pending'
+    item.prepend(dot)
+    $('.legend').append(item)
+  }
+}
+
+const spring = 'cubic-bezier(0.34,1.56,0.64,1)'
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const queues = new WeakMap()
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+function tone(node) {
+  const value = node.textContent
+  node.classList.toggle('warn', /DEMO|STOP|WAIT|BLOCK|PAUSE|样例|演示|失败|离线/.test(value))
+  node.classList.toggle('busy', /SYNC|PARS|DISPATCH|READ|加载|只读/.test(value))
+}
+function animate(node, frames, duration, easing = 'ease-out') {
+  return node.animate(frames, { duration: reduced.matches ? 1 : duration, easing }).finished.catch(() => {})
+}
+function pop(node, value, reset = false) {
+  let queue = queues.get(node)
+  if (!queue) {
+    queue = { values: [], until: performance.now() + 250, active: false }
+    queues.set(node, queue)
+  }
+  if (reset) queue.values.length = 0
+  if ((queue.values.at(-1) ?? queue.next ?? node.textContent) === value) return
+  queue.values.push(value)
+  if (queue.active) return
+  queue.active = true
+  async function drain() {
+    while (queue.values.length && node.isConnected) {
+      await wait(Math.max(0, queue.until - performance.now()))
+      if (!queue.values.length) break
+      queue.next = queue.values.shift()
+      await animate(node, [{ transform:'none',opacity:1 }, { transform:'translateY(-9px) scale(.63)',opacity:0 }], 140, spring)
+      node.textContent = queue.next
+      tone(node)
+      await animate(node, [{ transform:'translateY(12px) scale(.55)',opacity:0 }, { transform:'none',opacity:1 }], 270, spring)
+      queue.until = performance.now() + 250
+      queue.next = null
+    }
+    queue.active = false
+  }
+  drain()
+}
+function writeNumber(node, value) {
+  const [count, max] = value.split('/')
+  node.textContent = count
+  if (max !== undefined) {
+    const denom = document.createElement('span')
+    denom.className = 'denom'
+    denom.textContent = '/' + max
+    node.append(denom)
+  }
+}
+const rolls = new WeakMap()
+function roll(article, value) {
+  const node = $('strong', article)
+  const start = parseInt(node.textContent, 10)
+  const end = parseInt(value, 10)
+  const started = performance.now()
+  const suffix = value.slice(String(end).length)
+  cancelAnimationFrame(rolls.get(node))
+  function update(now) {
+    const t = reduced.matches ? 1 : Math.min(1, (now - started) / 370)
+    const digit = Math.round(start + (end - start) * (1 - Math.pow(1 - t, 3)))
+    writeNumber(node, digit + suffix)
+    if (t < 1) rolls.set(node, requestAnimationFrame(update))
+    else if (article.dataset.key === 'metric-1') drawRadar()
+  }
+  gauge(article, value)
+  animate(node, [{transform:'translateY(-4px)',opacity:.4},{transform:'translateY(7px)',opacity:.7},{transform:'none',opacity:1}], 380)
+  update(started)
+}
+let serial = 0
+let generation = 0
+const points = []
+const random = (low, high) => low + Math.random() * (high - low)
+const clamp = (n, low, high) => Math.max(low, Math.min(n, high))
+function particle(name) {
+  const node = document.createElement('div')
+  node.className = name
+  $('#ghosts').append(node)
+  return node
+}
+function destination(card) {
+  const anchor = $('.state, strong, .preview', card) || $('summary', card) || card
+  const rect = anchor.getBoundingClientRect()
+  return [clamp(rect.right - 5, 13, innerWidth - 26), clamp(rect.top + rect.height * .6, 54, innerHeight - 55)]
+}
+async function fly(card, change) {
+  const epoch = generation
+  const id = ++serial
+  const ghost = particle('ghost')
+  const badge = document.createElement('span')
+  badge.textContent = 'AGT-' + String(id).padStart(2, '0') + ' · SYNCING'
+  ghost.append(badge)
+  const [tx, ty] = destination(card)
+  const prior = points[id % 4]
+  const far = prior && Math.hypot(prior[0] - tx, prior[1] - ty) > innerWidth * .22
+  const [sx, sy] = far ? prior : [tx > innerWidth / 2 ? random(.08,.36)*innerWidth : random(.64,.92)*innerWidth, random(.16,.84)*innerHeight]
+  points[id % 4] = [tx, ty]
+  const dx = tx - sx
+  const dy = ty - sy
+  const bend = random(.11,.28) * (id % 2 ? 1 : -1)
+  const cx = sx + dx * .38 + dy * bend
+  const cy = sy + dy * .38 - dx * bend
+  const trail = Array.from({ length:reduced.matches ? 0 : 14 }, () => particle('trail'))
+  const started = performance.now()
+  const duration = reduced.matches ? 1 : random(410,545)
+  function frame(now) {
+    if (generation !== epoch || !card.isConnected) {
+      ghost.remove()
+      trail.forEach(dot => dot.remove())
+      return
+    }
+    const t = clamp((now - started) / duration, 0, 1)
+    const [x, y] = destination(card)
+    function point(u) {
+      const v = 1 - u
+      const a = v ** 3, b = 3 * v * v * u, c = 3 * v * u * u, d = u ** 3
+      return [a*sx + b*cx + c*(x+dx*.13) + d*x, a*sy + b*cy + c*(y+dy*.13) + d*y]
+    }
+    const [px, py] = point(t)
+    ghost.style.transform = 'translate(' + px + 'px,' + py + 'px)'
+    ghost.classList.toggle('left', px > innerWidth - 154)
+    trail.forEach((dot,i) => {
+      const [ax,ay] = point(Math.max(0,t - (i+1)*.012))
+      const size = 1 - i / trail.length
+      dot.style.transform = 'translate(' + ax + 'px,' + ay + 'px) scale(' + size + ')'
+      dot.style.opacity = size * .7
+    })
+    if (t < 1) requestAnimationFrame(frame)
+    else hit(x, y)
+  }
+  async function hit(x, y) {
+    trail.forEach(dot => dot.remove())
+    const ripple = particle('ripple')
+    ripple.style.left = x + 'px'
+    ripple.style.top = y + 'px'
+    animate(ripple, [{ transform:'scale(.1)', opacity:1 }, { transform:'scale(2.15)', opacity:0 }], 540).then(() => ripple.remove())
+    const sweep = document.createElement('i')
+    sweep.className = 'sweep'
+    const target = $('summary', card) || card
+    target.append(sweep)
+    setTimeout(() => sweep.remove(), 640)
+    change()
+    await wait(690)
+    if (generation !== epoch) return
+    ghost.style.color = '#00ff9d'
+    await animate(ghost, [{scale:1,opacity:1},{scale:1.26,opacity:1,offset:.3},{scale:0,opacity:0}], 330)
+    ghost.remove()
+  }
+  requestAnimationFrame(frame)
+}
+function resetMotion() {
+  generation++
+  $('#ghosts').replaceChildren()
+  all('.sweep').forEach(node => node.remove())
+  points.length = 0
+}
+function valueOf(card) {
+  return $('strong, .state, .preview', card)?.textContent
+}
+function updateCard(card, value, reset = false) {
+  const state = $('.state', card)
+  if (state) pop(state, value, reset)
+  else if ($('strong', card)) roll(card, value)
+  else {
+    const preview = $('.preview', card)
+    preview.textContent = value
+    animate(preview,[{transform:'translateY(8px)',opacity:0},{transform:'none',opacity:1}],320,spring)
+  }
+}
+let demo = false
+let timer
+const original = new Map()
+const statuses = ['ACTIVE','PARSING','SYNCING','VERIFIED','DISPATCHING']
+function simulate() {
+  if (!demo) return
+  const candidates = all('[data-key]').filter(card => {
+    const box = card.getBoundingClientRect()
+    return box.bottom > 55 && box.top < innerHeight - 36
+  })
+  const pool = candidates.length >= 2 ? candidates : all('[data-key]')
+  const count = Math.min(pool.length, Math.floor(random(2,5)))
+  for (let i = 0; i < count; i++) {
+    const [card] = pool.splice(Math.floor(Math.random() * pool.length), 1)
+    const current = valueOf(card)
+    if (!original.has(card)) original.set(card, current)
+    let next
+    if ($('.state',card)) {
+      const choices = statuses.filter(s => s !== current)
+      next = choices[Math.floor(Math.random() * choices.length)]
+    } else if ($('strong',card)) {
+      const [value, max] = current.split('/').map(Number)
+      const n = max || 24
+      const updated = (value + Math.floor(random(1, Math.max(2,n)))) % (n + 1)
+      next = max ? updated + '/' + max : String(updated)
+    } else {
+      next = '首次验收 ' + random(76,100).toFixed(1) + '%'
+    }
+    fly(card, () => updateCard(card, next))
+  }
+  timer = setTimeout(simulate, random(1350,1950))
+}
+function toggleDemo() {
+  demo = !demo
+  $('#demo').setAttribute('aria-pressed', String(demo))
+  $('#demo span').textContent = demo ? '停止演示' : '启动演示'
+  paintIcon($('#demo i'), demo ? 'stop' : 'play')
+  $('#refresh').disabled = demo
+  pop($('#mode'), demo ? '演示中' : sourceMode, true)
+  if (demo) {
+    if (!$('[data-key]') || $('#s1').getBoundingClientRect().bottom < 80) scrollTo(0, 0)
+    simulate()
+  } else {
+    clearTimeout(timer)
+    resetMotion()
+    for (const [card, value] of original) updateCard(card, value, true)
+    original.clear()
+    $('#demo').disabled = true
+    setTimeout(() => {
+      $('#demo').disabled = false
+      if (bridge) refresh()
+    }, 1250)
+  }
+}
+
+const bridge = window.orca?.plugin
+const initial = $('main').innerHTML
+const initialStamp = $('#stamp').textContent
+const initialMode = $('#mode').textContent
+let sourceMode = initialMode
+let revision = ''
+let loading = false
+let previous = new Map()
+const labels = ['OVERVIEW','PROJECTS','TASK BOARD','AGENTS','DECISIONS','EVIDENCE','KNOWLEDGE','EVOLUTION','REPORTS','SETTINGS']
+const navigation = all('nav a')
+function selectTab(index) {
+  const tab = navigation[index]
+  if (!tab) return
+  const nav = $('nav')
+  const track = $('#track')
+  navigation.forEach(link => link.removeAttribute('aria-current'))
+  tab.setAttribute('aria-current', 'location')
+  track.style.width = tab.offsetWidth + 'px'
+  track.style.transform = 'translateX(' + tab.offsetLeft + 'px)'
+  if (tab.offsetLeft < nav.scrollLeft || tab.offsetLeft + tab.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+    nav.scrollLeft = tab.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2
+  }
+}
+function activeSection() {
+  const sections = all('main section')
+  const current = sections.findLastIndex(node => node.getBoundingClientRect().top < 85)
+  selectTab(Math.max(0, current))
+}
+function decorate() {
+  all('main h2').forEach((node, i) => node.dataset.label = labels[i])
+  all('.stats article').forEach((node, i) => {
+    const value = $('strong',node).textContent
+    writeNumber($('strong',node),value)
+    gauge(node, value)
+    icon($('span',node), ['folder','message','pulse','box','fork'][i])
+  })
+  all('.fold summary').forEach((node,i) => icon(node, i ? 'people' : 'trend'))
+  const columns = document.createElement('div')
+  columns.className = 'column-head'
+  for (const text of ['项目名称','技术栈','交接 / 总计','最近活动','状态']) {
+    const cell = document.createElement('span')
+    cell.textContent = text
+    columns.append(cell)
+  }
+  $('.projects').prepend(columns)
+  all('.project').forEach((row, i) => {
+    icon($('b', row), ['box','terminal','sun','waves'][i % 4])
+    progress(row)
+  })
+  const aside = document.createElement('aside')
+  aside.innerHTML = '<div class="radar-title">智能体阵列<span>AGENT MATRIX</span></div><div class="radar"><canvas aria-label="原生问答核验分布"></canvas><div class="legend"></div></div>'
+  $('#s1').after(aside)
+  all('.state').forEach(tone)
+  observer.disconnect()
+  observer.observe($('.radar'))
+  drawRadar()
+  activeSection()
+}
+function fingerprint(root) {
+  const records = new Map()
+  all('[data-key]', root).forEach(node => records.set(node.dataset.key, node.outerHTML))
+  return records
+}
+// Read a small, inert subset of the snapshot. Never execute a snapshot's scripts or attributes.
+function parseSnapshot(html) {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const tags = new Set('SECTION H2 H3 DIV ARTICLE DETAILS SUMMARY B STRONG SPAN SMALL TIME PRE CODE P A VIDEO'.split(' '))
+  const allowed = new Set('id class data-key controls preload'.split(' '))
+  for (const node of all('*',template.content)) {
+    if (!tags.has(node.tagName)) throw new Error('快照包含不支持的内容')
+    for (const attr of Array.from(node.attributes)) {
+      if (allowed.has(attr.name)) continue
+      node.removeAttribute(attr.name)
+      if (['href','src'].includes(attr.name) && attr.value.startsWith('../')) node.dataset.file = attr.value.slice(3)
+    }
+    if (node.tagName === 'A') node.href = '#attachment'
+  }
+  const fragment = template.content
+  if (all('section', fragment).length !== 10 || all('.stats strong',fragment).length !== 5 || !$('.projects',fragment)) {
+    throw new Error('快照格式不兼容，请运行 ./ai-org dashboard')
+  }
+  return fragment
+}
+function mount(html, time, mode) {
+  const fragment = parseSnapshot(html)
+  const next = fingerprint(fragment)
+  const cards = new Map(all('[data-key]').map(card => [card.dataset.key,card]))
+  const expanded = new Set(all('details[open]').map(node => node.dataset.key || $('summary',node).textContent))
+  const changes = []
+  const removed = [...previous.keys()].filter(key => !next.has(key) && key.startsWith('p-'))
+  for (const card of all('[data-key]',fragment)) {
+    const key = card.dataset.key
+    const old = cards.get(key)
+    if (previous.get(key) === next.get(key)) continue
+    const end = valueOf(card)
+    if (old && revision && mode === sourceMode) {
+      const state = $('.state',card)
+      if (state) state.replaceWith($('.state',old))
+      else $('strong, .preview',card).textContent = valueOf(old)
+    }
+    if (revision && mode === sourceMode) changes.push({card,end})
+  }
+  for (const node of all('details',fragment)) node.open = expanded.has(node.dataset.key || $('summary',node).textContent)
+  for (const video of all('video',fragment)) {
+    const play = document.createElement('button')
+    play.textContent = '载入录像'
+    play.dataset.file = video.dataset.file
+    video.replaceWith(play)
+  }
+  $('main').replaceChildren(fragment)
+  if (changes.length) {
+    $('#demo').disabled = true
+    setTimeout(() => { $('#demo').disabled = false }, 1250)
+  }
+  $('#stamp').textContent = time
+  sourceMode = mode
+  pop($('#mode'),mode,true)
+  previous = next
+  decorate()
+  if (removed.length) fly($('.projects'), () => {})
+  for (const {card,end} of changes) fly(card, () => updateCard(card,end))
+}
+function notice(message = '') {
+  $('#notice').hidden = !message
+  $('#notice').textContent = message
+}
+async function receive(first, version, file) {
+  const chunks = []
+  let offset = 0
+  let chunk = first
+  do {
+    if (!chunk) chunk = await bridge.request('factory.chunk',{ revision: version, offset, ...(file ? {file} : {}) })
+    const bytes = Uint8Array.from(atob(chunk.bytes), c => c.charCodeAt(0))
+    if (!bytes.length && offset < chunk.size) throw new Error('快照读取中断')
+    chunks.push(bytes)
+    offset += bytes.length
+    if (offset >= chunk.size) break
+    chunk = null
+  } while (true)
+  return new Blob(chunks)
+}
+async function refresh(manual = false) {
+  if (demo || loading || $('#demo').disabled) return
+  if (!bridge) {
+    if (manual) location.reload()
+    return
+  }
+  loading = true
+  try {
+    const result = await bridge.request('factory.read', { known:revision })
+    if (demo) return
+    if (result.sample) {
+      if (revision) mount(initial,initialStamp,initialMode)
+      revision = ''
+      notice(manual ? '在插件设置中填写本地软件工厂根目录，连接真实快照。' : '')
+    } else {
+      if (!result.unchanged) {
+        const body = await (await receive(result,result.revision)).text()
+        if (demo) return
+        mount(body,result.time,'本地快照')
+        revision = result.revision
+      }
+      notice()
+    }
+    pop($('#mode'),sourceMode,true)
+  } catch (error) {
+    notice('读取失败，保留上次视图 · ' + error.message)
+  } finally {
+    loading = false
+  }
+}
+let previewURL
+async function attachment(event) {
+  const link = event.target.closest('[data-file]')
+  if (!link || !bridge) return
+  event.preventDefault()
+  const file = link.dataset.file
+  const dialog = $('dialog')
+  const preview = $('#preview')
+  $('h3',dialog).textContent = file
+  preview.textContent = '正在读取…'
+  dialog.showModal()
+  try {
+    const blob = await receive(null,revision,file)
+    if (!dialog.open || $('h3',dialog).textContent !== file) return
+    const ext = file.split('.').at(-1)
+    if (ext === 'json') {
+      const pre = document.createElement('pre')
+      pre.textContent = await blob.text()
+      preview.replaceChildren(pre)
+    } else if (ext === 'webm' || ext === 'png') {
+      const media = document.createElement(ext === 'webm' ? 'video' : 'img')
+      media.controls = true
+      previewURL = URL.createObjectURL(blob.slice(0,blob.size,ext === 'webm' ? 'video/webm' : 'image/png'))
+      media.src = previewURL
+      preview.replaceChildren(media)
+    } else {
+      const save = document.createElement('button')
+      save.textContent = '另存为 · ' + blob.size + ' B'
+      const data = await blob.arrayBuffer()
+      save.onclick = () => window.orca.files.saveAs({ suggestedName:file.split('/').at(-1), mimeType:'application/octet-stream', data })
+        .catch(error => preview.textContent = error.message)
+      if (window.orca.files) preview.replaceChildren(save)
+      else preview.textContent = '请通过独立页打开附件。'
+    }
+  } catch (error) {
+    preview.textContent = error.message
+  }
+}
+$('dialog').addEventListener('close', () => {
+  $('#preview').replaceChildren()
+  if (previewURL) URL.revokeObjectURL(previewURL)
+})
+const observer = new ResizeObserver(drawRadar)
+previous = fingerprint($('main'))
+drawLogo()
+all('[data-icon]').forEach(node => paintIcon(node,node.dataset.icon))
+navigation.forEach((tab,i) => {
+  icon(tab,['grid','folder','lanes','people','fork','shield','book','trend','report','settings'][i])
+  tab.addEventListener('click', () => selectTab(i))
+})
+$('nav').addEventListener('wheel', event => {
+  const nav = $('nav')
+  if (nav.scrollWidth > nav.clientWidth && event.deltaY) {
+    const before = nav.scrollLeft
+    nav.scrollLeft += event.deltaY
+    if (nav.scrollLeft !== before) event.preventDefault()
+  }
+}, { passive:false })
+$('#demo').addEventListener('click',toggleDemo)
+$('#refresh').addEventListener('click', () => refresh(true))
+$('main').addEventListener('click', attachment)
+addEventListener('scroll', activeSection, { passive:true })
+addEventListener('resize', activeSection)
+decorate()
+if (bridge) {
+  refresh()
+  setInterval(() => { if (!document.hidden && !demo) refresh() },5000)
+}
+
+</script>
+</body>
+</html>
