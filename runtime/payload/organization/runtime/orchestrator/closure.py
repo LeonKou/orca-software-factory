@@ -30,18 +30,27 @@ def binding(item,report,db):
     require(read(notes)['evidence']==report['evidence']==evidence['path'],'需重新生成当前交接清单')
     review=one('SELECT instance,result FROM reviews WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
     require(review['result']=='PASS' and report['review'].endswith('/'+review['instance']+'.json'),'审查记录已更新')
-    summary=digest([item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence])
+    scope=[item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence]
+    managed=meta(item['project'])/'tasks'/(t+'.ade.json')
+    require(managed.resolve()==managed,'projectPath')
+    if managed.exists():
+        state=read(managed)
+        require(state.get('merged') and state.get('checks'),'mergeMissing')
+        scope.append([state['repository'],state['pr'],state['merged'],state['checks']])
+    summary=digest(scope)
     return repo,'record-merge:'+ref,summary
 
 
 def git_proof(repo,item,commit):
     require(git(repo,'rev-parse','HEAD')==commit,'目标分支未指向合并提交')
     parents=git(repo,'show','-s','--format=%P',commit).split()
-    if parents==[item['base']]:
-        path=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
+    path=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
+    require(path.resolve()==path,'projectPath')
+    if path.exists() or parents==[item['base']]:
+        require(parents in ([item['base']],[item['base'],item['head']]),'mergeMissing')
         require(path.resolve()==path and path.is_file(),'mergeMissing')
         state=read(path)
-        require(state['merged']['commit']==commit and state['candidate']==item['head'] and
+        require(state.get('merged') and state['merged']['commit']==commit and state['candidate']==item['head'] and
                 state['base']==item['base'] and state['checks']['head']==item['head'],'mergeMissing')
         from adapters.orca_projects import reviews
         proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
