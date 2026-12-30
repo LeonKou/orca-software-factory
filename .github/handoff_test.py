@@ -156,6 +156,22 @@ def exercise(root, strategy):
         refused(lambda: request_record(task_id), '门禁')
         pipeline.handoff(task_id)
         assert read(notes)['review'] == pipeline.gates(task_id)['review']
+        canonical = read(notes)
+        for key, value in [('task', 'CHECK-999'), ('result', 'FAIL'), ('checks', {'1': 'FAIL'}),
+                           ('goal', 'another goal'), ('rollback', 'wrong baseline'), ('scope', 'publish')]:
+            save(notes, dict(canonical, **{key: value}))
+            report = pipeline.gates(task_id)
+            assert report['result'] == report['checks']['9'] == 'BLOCKED'
+            refused(lambda: request_record(task_id), '门禁')
+            for file in ('change.patch', 'notes.json'):
+                try:
+                    engine('export', task=task_id, file=file)
+                except subprocess.CalledProcessError as error:
+                    assert '交接清单' in error.output
+                else:
+                    raise AssertionError('Exported invalid '+key)
+        save(notes, canonical)
+        assert json.loads(engine('export', task=task_id, file='notes.json')['text']) == canonical
 
     main = dict(id='main', instance='primary', path=str(source), branch='trunk', main=True,
                 children=[], active=False, occupied=False, comment='', archived=False)
@@ -344,9 +360,32 @@ def exercise(root, strategy):
     with patch.object(host, 'reviews', side_effect=ValueError('checksMissing')):
         refused(lambda: act('sync'), 'checksMissing')
     assert all(path.read_bytes() == fragment for path, fragment in damaged.items())
+    # The recovery intent must survive a new process and a different entry point.
+    if strategy == 'merge':
+        with patch.object(pipeline, 'verify_code', return_value=dict(result='FAIL', exit_code=1)):
+            refused(lambda: act('sync'), 'staleReview')
+        assert task(task_id)['status'] == 'MERGE_BLOCKED'
+        result = subprocess.check_output([live/'ai-org', 'verify', task_id], text=True)
+        assert json.loads(result)['result'] == 'PASS'
+    else:
+        with patch.object(pipeline, 'handoff', side_effect=ValueError('interrupted')):
+            refused(lambda: act('sync'), 'interrupted')
+        rename = Path.rename
+        def stop_between_files(path, target):
+            if path == notes:
+                raise ValueError('second rename')
+            return rename(path, target)
+        with patch.object(Path, 'rename', stop_between_files):
+            refused(lambda: pipeline.handoff(task_id), 'second rename')
+        assert not artifact.exists() and notes.read_bytes() == damaged[notes]
+        subprocess.check_output([live/'ai-org', 'handoff', task_id], text=True)
+    no_success()
     renewed = act('sync')
     copies = list(notes.parent.glob('recovery-*'))
     assert len(copies) == 1
+    assert all((copies[0]/path.name).read_bytes() == fragment for path, fragment in damaged.items())
+    pipeline.handoff(task_id)
+    assert list(notes.parent.glob('recovery-*')) == copies
     assert all((copies[0]/path.name).read_bytes() == fragment for path, fragment in damaged.items())
     assert renewed['operation'] == 'reconfirm' and renewed == act('sync')
     assert artifact.read_bytes() == original_patch and read(notes)['evidence'] != previous_evidence
@@ -384,6 +423,7 @@ def exercise(root, strategy):
     assert synced['recordApproval'] == committed and read(record)['synced'] == commit
     assert len(rows("SELECT id FROM audit_logs WHERE action='ade.sync'")) == 1
     obsolete = synced['recordApproval']['decision']
+    item = task(task_id)
     cached = live/'decision-center/pending'/(obsolete+'.json')
     assert cached.is_file()
     with transaction() as db:

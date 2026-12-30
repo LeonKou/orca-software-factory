@@ -11,7 +11,7 @@ from adapters import orca_projects as host
 from core import (ROOT, audit, clean, digest, git, git_command, managed_state, meta, project, read, require, rows,
                   save, task, transaction, uid)
 from decisions import approval_id, reconcile_pending, request, supersede_registration
-from orchestrator.pipeline import gates, scope as candidate_scope, verify
+from orchestrator.pipeline import delivery_snapshot, gates, last_delivery, scope as candidate_scope, verify
 
 
 def checkpoint(item,file,state,event):
@@ -45,8 +45,10 @@ def artifacts(item,report):
     paths={k:report[k] for k in ('review','evidence','result')}
     evidence={k:digest(ROOT/report[k]) for k in ('review','evidence')}
     folder=meta(item['project'])/'releases'/item['id']/item['head']
-    require(read(folder/'notes.json')['patch']==digest(folder/'change.patch'),'staleReview')
-    return dict(paths=paths,evidence=evidence,notes=digest(folder/'notes.json'))
+    current=delivery_snapshot(folder)
+    require(current==report.get('delivery',current) and 'notes.json' in current and
+            current.get('change.patch')==read(folder/'notes.json')['patch'],'staleReview')
+    return dict(paths=paths,evidence=evidence,notes=current['notes.json'])
 
 
 def handoff_scope(state,checks,files,observed=None):
@@ -253,7 +255,10 @@ def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
         last=rows('SELECT id FROM evidence WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC,rowid DESC LIMIT 1',
                   t,item['attempt'],item['head'],db=db)
         require(last,'staleReview')
-        state['recovery']=dict(merge=result,previousEvidence=last[0]['id'])
+        recovery=state.get('recovery')
+        if not recovery or last_delivery(item,db).get('recovery')==recovery['previousEvidence']:
+            folder=meta(item['project'])/'releases'/t/item['head']
+            state['recovery']=dict(merge=result,previousEvidence=last[0]['id'],originals=delivery_snapshot(folder))
         supersede_registration(db,item)
         audit(db,'portfolio','ade.recovery',item['project'],t,state)
     save(record,state)
@@ -744,7 +749,7 @@ def manage(op,params):
         if current==result['commit']:
             last=rows("SELECT details FROM audit_logs WHERE task=? AND action IN ('ade.sync','ade.sync-partial','ade.recovery') ORDER BY id DESC LIMIT 1",t)
             lost=last and json.loads(last[0]['details']).get('deliveryMissing')
-            if lost or (report['result']!='PASS' and (state.get('recovery') or delivery_changed(item,state))):
+            if lost or report.get('deliveryInvalid') or (report['result']!='PASS' and (state.get('recovery') or delivery_changed(item,state))):
                 recover_delivery(item,state,record,main,tree,tip,proof,result,clone)
                 report=gates(t,merged=current)
         files=artifacts(item,report)

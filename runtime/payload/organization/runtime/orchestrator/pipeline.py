@@ -194,25 +194,80 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         require(approved(db,item),'未授权')
         checks['8']='PASS'
         require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or (rebuild and item['status']=='MERGE_BLOCKED'),'禁止交付当前状态')
-        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
-            check_delivery(item,r['path'],ev['path'])
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
         checks['9']='PASS'
         report['result']='PASS'
+        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
+            if recovery:
+                require(last_delivery(item,db).get('recovery')==recovery['previousEvidence'],'交接保全尚未完成')
+            report['delivery']=check_delivery(item,report)
     except (ValueError,OSError,KeyError,TypeError) as exc:
-        report['reason']=str(exc)
+        if checks['9']=='PASS':
+            report['deliveryInvalid']=True
+        checks['9']='BLOCKED'
+        report.update(result='BLOCKED',reason=str(exc))
     return report
 
 
-def check_delivery(item,review,evidence):
+def delivery(item,report):
+    patch=git(location(item),'diff',item['base'],'HEAD')+chr(10)
+    notes=dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(patch.encode()))
+    return patch,notes
+
+
+def unique_fields(pairs):
+    fields=dict(pairs)
+    require(len(fields)==len(pairs),'交接清单含重复字段')
+    return fields
+
+
+def check_delivery(item,report):
     folder=meta(item['project'])/'releases'/item['id']/item['head']
     patch=folder/'change.patch'
     notes=folder/'notes.json'
     require(folder.resolve()==folder and all(p.resolve()==p and p.is_file() for p in (patch,notes)),'交接文件缺失或路径异常')
-    data=read(notes)
-    require(data['review']==review and data['evidence']==evidence,'需重新生成当前交接清单')
-    require(data['revision']==item['head'] and data['base']==item['base'] and data['rollback'],'交接记录版本不一致')
-    require(data['patch']==digest(patch) and patch.read_bytes()==(git(location(item),'diff',item['base'],'HEAD')+chr(10)).encode(),'交接补丁已变化')
+    expected,manifest=delivery(item,report)
+    raw=notes.read_bytes()
+    require(encode(json.loads(raw.decode(),object_pairs_hook=unique_fields))==encode(manifest),'需重新生成当前交接清单')
+    require(patch.read_bytes()==expected.encode(),'交接补丁已变化')
+    return {'notes.json':digest(raw),'change.patch':manifest['patch']}
+
+
+def preserve_delivery(folder,backup,originals):
+    # A rename can outlive a rolled-back transaction. Resume the same pair and
+    # verify each saved file before allowing either live path to be replaced.
+    require(backup.resolve()==backup,'projectPath')
+    for name in ('change.patch','notes.json'):
+        if name not in originals:
+            continue
+        expected=originals[name]
+        source=folder/name
+        saved=backup/name
+        require(saved.resolve()==saved and not saved.is_symlink(),'projectPath')
+        if not saved.exists():
+            require(source.is_file() and digest(source)==expected,'交接原件已变化')
+            backup.mkdir(mode=0o700,exist_ok=True)
+            source.rename(saved)
+        require(saved.is_file() and digest(saved)==expected,'交接备份已变化')
+
+
+def delivery_snapshot(folder):
+    require(folder.resolve()==folder,'projectPath')
+    files={}
+    for name in ('change.patch','notes.json'):
+        path=folder/name
+        require(path.resolve()==path and not path.is_symlink(),'projectPath')
+        if path.exists():
+            require(path.is_file(),'projectPath')
+            files[name]=digest(path)
+    return files
+
+
+def last_delivery(item,db):
+    records=rows("""SELECT details FROM audit_logs WHERE project=? AND task=? AND action='handoff.published'
+                    ORDER BY id DESC LIMIT 1""",item['project'],item['id'],db=db)
+    previous=json.loads(records[0]['details']) if records else {}
+    return previous if previous.get('revision')==item['head'] else {}
 
 
 def handoff(t,*,recheck=False,delivery_guard=None):
@@ -227,23 +282,31 @@ def handoff(t,*,recheck=False,delivery_guard=None):
             item=transition(db,t,'READY_FOR_HANDOFF','release','合并后复核通过，需补确认并重新登记')
         require(report['result']=='PASS',report.get('reason','门禁阻断'))
         folder=meta(item['project'])/'releases'/t/item['head']
-        require(folder.resolve()==folder,'projectPath')
         if delivery_guard:
             delivery_guard()
-            # Keep both original byte streams together, including malformed JSON
-            # and partial patches. A failed preservation step stops publication.
-            backup=folder/uid('recovery')
-            for name in ('change.patch','notes.json'):
-                path=folder/name
-                require(path.resolve()==path and not path.is_symlink(),'projectPath')
-                if path.exists():
-                    require(path.is_file(),'projectPath')
-                    backup.mkdir(mode=0o700,exist_ok=True)
-                    require(backup.resolve()==backup,'projectPath')
-                    path.rename(backup/name)
-        save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
-        save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
-        require(gates(t,db=db)['result']=='PASS','交付版本变化')
+        patch,notes=delivery(item,report)
+        current=delivery_snapshot(folder)
+        state=managed_state(item,db)
+        recovery=state.get('recovery')
+        previous=last_delivery(item,db)
+        if recovery and previous.get('recovery')!=recovery['previousEvidence']:
+            backup=folder/('recovery-'+digest(recovery['previousEvidence'])[:16])
+            preserve_delivery(folder,backup,recovery.get('originals',current))
+        elif (previous and previous['files']!=current) or (not previous and (current or state.get('merged'))):
+            # A direct handoff must not restore a damaged signed manifest and
+            # thereby make an old registration approval usable again.
+            if state.get('merged') and state['paths']['evidence']==report['evidence'] and (
+                    current.get('notes.json')!=state.get('notes') or current.get('change.patch')!=notes['patch']):
+                raise Refused('需通过同步重新验证交接工件')
+            preserve_delivery(folder,folder/uid('superseded'),current)
+        save(folder/'change.patch',patch)
+        save(folder/'notes.json',notes)
+        require(gates(t,db=db,rebuild=True)==report,'交付版本变化')
+        files=check_delivery(item,report)
+        published=dict(revision=item['head'],files=files,evidence=report['evidence'],
+                       recovery=recovery and recovery['previousEvidence'])
+        if published!=previous:
+            audit(db,'release','handoff.published',item['project'],t,published)
         return str(folder)
 
 

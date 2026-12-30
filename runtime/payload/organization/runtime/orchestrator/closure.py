@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from core import digest, git, managed_state, meta, one, project, read, require, task, transaction
+from core import digest, git, managed_state, meta, one, project, require, task, transaction
 from decisions import approval_id, authorized, request, supersede_registration
 from scheduler.queueing import transition
 from orchestrator.pipeline import gates
@@ -28,10 +28,10 @@ def binding(item,report,db,state=None):
     require(ref.startswith('refs/heads/') and not ref.startswith('refs/heads/ai/'),'目标须为独立基线分支')
     notes=meta(item['project'])/'releases'/t/item['head']/'notes.json'
     evidence=one('SELECT a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
-    require(read(notes)['evidence']==report['evidence']==evidence['path'],'需重新生成当前交接清单')
+    require(report['evidence']==evidence['path'] and digest(notes)==report['delivery']['notes.json'],'需重新生成当前交接清单')
     review=one('SELECT instance,result FROM reviews WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC,rowid DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
     require(review['result']=='PASS' and report['review'].endswith('/'+review['instance']+'.json'),'审查记录已更新')
-    scope=[item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence]
+    scope=[item['project'],t,item['version'],item['base'],item['head'],ref,report['delivery']['notes.json'],review,evidence]
     managed=meta(item['project'])/'tasks'/(t+'.ade.json')
     require(managed.resolve()==managed,'projectPath')
     if state is None:

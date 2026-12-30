@@ -9,8 +9,8 @@
 7. Keep the original Git repository independent. Export a patch, verification records and rollback baseline. Verify the accepted tree and merge parents. A squash merge requires the approved base and a verified linked PR.
 
 <!-- factory-practice -->
-d69a9cd15fd2766c12b9884f03c75a78e25cf66fd0492228090797deb92cde07
-## ADE 协作规范 · 2026.12.31.2
+6a2240b5e92a80cb918e5b84b084c8e8b12a5004d892ab5a714303756ae94830
+## ADE 协作规范 · 2026.12.31.3
 
 正式项目由当前 ADE 管理。派工或恢复先核实主机、项目登记、远端身份、真实默认分支、现有工作树与任务占用。复用匹配项，同名异源暂停。项目根目录读取目标主机配置。按项目和版本或任务归档。
 
@@ -24,5 +24,5 @@ d69a9cd15fd2766c12b9884f03c75a78e25cf66fd0492228090797deb92cde07
 
 跨系统写入时，每步复核目标和最新授权证据。由写操作保护并发改动。中断后按实际完成位置对账，分清未发出、结果未知、部分完成和已完成。
 
-共享检出的引用锁只保护引用。并发写入或结果未知时保全文件原始字节与暂存，记录实际位置，核对归属后重试。按已提交事实重建缓存。恢复交付须重新核对冻结候选、验收和授权。
+共享检出的引用锁只保护引用。并发写入或结果未知时保全文件原始字节与暂存，记录实际位置，核对归属后重试。按已提交事实重建缓存。恢复交付须重新核对冻结候选、验收和授权。 恢复状态跨入口延续，首次覆盖前按摘要保全原件。交接清单按冻结合同与最新证据生成，导出和登记共用同一校验。
 <!-- /factory-practice -->

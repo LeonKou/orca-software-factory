@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = '892d9fce8079cbb734c3436be271d81bd51329867e5435888b341f6ffa3e2e6d'
-INDEX = '54322d7f39b089f637b1497e3e0c65ee854ff320e9c6a8a650a87b744d8bdde3'
+MANIFEST = '08a02cb728ae752e49301996bb5407d371b13211f6dbec125e07b604162755b2'
+INDEX = '530e0a786f7dae2caf256f320c218326a13641e7c467eaca29e0b458e513216e'
 DEPLOY = 'f7638e4700af7dbba6cf161fcc79029a2ae7e229d335b2eb383568c5b16617bf'
 PUBLIC_PREVIOUS = {'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
              '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
@@ -461,12 +461,16 @@ def operate(root):
         file=REQUEST['file']
         check(file in ('change.patch','notes.json'),'media')
         info=details(root,task)
-        check(info['status']=='READY_FOR_HANDOFF' and cli(root,'gate',task)['result']=='PASS','media')
+        check(info['status']=='READY_FOR_HANDOFF','media')
+        report=cli(root,'gate',task)
+        check(report['result']=='PASS','media')
         folder=plain(root/'projects'/info['project']/'releases'/task/info['head'])
         check(root/'projects' in folder.parents,'media')
         path=plain(folder/file)
         check(path.stat().st_size<=512*1024,'media')
-        return {'text':path.read_text()}
+        content=path.read_bytes()
+        check(hashlib.sha256(content).hexdigest()==report['delivery'][file],'media')
+        return {'text':content.decode()}
     if action=='record-merge':
         return cli(root,action,task,REQUEST['commit'])
     raise ValueError('unknown')
