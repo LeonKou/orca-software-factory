@@ -1,53 +1,143 @@
-# Software Factory · 软件工厂
+<p align="center">
+  <a href="https://orca.dev/plugins/leonkou/orca-software-factory"><img src="images/software-factory.png" width="100%" alt="Software Factory for Orca — From task to reviewed patch."></a>
+</p>
 
-Import a local Git project, freeze a task contract, assign work to your agents and review the evidence before delivery. The board and Snapshot HUD read your factory’s task database and generated reports. A new site starts with zero projects, tasks and bound bots.
+<p align="center">
+  <a href="https://orca.dev/plugins/leonkou/orca-software-factory"><img alt="Install in Orca" src="https://img.shields.io/badge/Orca-Install-5b53e8?style=flat-square"></a>
+  <a href="https://github.com/LeonKou/orca-software-factory/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/LeonKou/orca-software-factory?style=flat-square&amp;label=release&amp;color=00b8a9"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/LeonKou/orca-software-factory?style=flat-square&amp;color=2589df"></a>
+</p>
 
-导入本地 Git 项目，冻结任务合同，绑定智能体，核对独立审查与验收证据后交付。看板读取任务库，快照读取工厂生成的报告。新站点从空项目、空任务和未绑定角色开始。
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> &nbsp; | &nbsp; <a href="https://orca.dev/plugins/leonkou/orca-software-factory"><strong>Install in Orca</strong></a> · <a href="#quickstart">Quickstart</a>
+</p>
 
-![Freshly initialized factory with zero projects · 工厂首次启动](images/board.png)
+**Software Factory** turns a task in Orca into a tested Git patch. One AI agent writes the code, another reviews it, and the factory runs your acceptance tests against the same commit. **You decide what merges.**
 
-## Install and update / 安装与更新
+![Task TALLY-106 goes from development to review, back for rework, through verification and into the approval queue.](images/task-replay.gif)
 
-1. Open **Settings → Plugins** in Orca Desktop, search for **Software Factory** and select **leonkou.software-factory** from the community catalog. Review the requested access and enable it. If the community listing is still syncing, you can add this repository as a catalog source under **⋯ → Catalog sources** using Git URL `https://github.com/LeonKou/orca-software-factory.git` and ref `main`. Install from that catalog to receive its pinned releases.
-2. Keep **Update plugins automatically** enabled. Orca checks enabled catalog installs at startup and every six hours. Community and custom releases have a 12-hour hold from first discovery. The first upgrade from 1.x requires review for the new panel, status item, storage, workspace and terminal access. Subsequent releases from the same source with unchanged access can update automatically. Orca keeps each installation on its chosen catalog. Git and folder installations use **Update** manually. Back up managed data before changing installation sources. [Orca update policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)
-3. Enabling the plugin initializes the managed runtime offline. On compatible updates the worker backs up the managed site and exchanges the verified runtime under an exclusive lock. Active leases, running agents, incompatible data and failed checks block replacement. Open **Setup** to retry after the blocker clears. The worker respects a stopped site and an explicit rollback.
+*Time-compressed replay of recorded events from an isolated integration test.*
 
-在 **设置 → 插件** 搜索 **软件工厂**，选择社区目录中的 **leonkou.software-factory**，核对权限并启用。社区同步期间可在 **目录源** 添加上面的 Git 地址及 main 分支，再从该目录安装。保留 **自动更新插件** 开关。Orca 在启动时和每 6 小时检查，社区与自定义目录版本从首次发现起等待 12 小时。1.x 首次升级涉及新增权限，需要在插件页确认。后续同源同权限版本由 Orca 自动更新。直接 Git 或目录文件夹安装需手动更新。切换来源前先导出所需数据，卸载会清除托管站点。
+## What sent TALLY-106 back?
 
-首次启用会离线建立工厂。兼容的托管版本更新会先创建备份，在无活动任务租约、执行实例或班次时原子替换。保留停派状态和手动回滚选择。阻塞解除后可在 **安装与接入** 重试。
+The task allowed changes to one file, `cli.py`. We deliberately left an extra untracked file in the working tree. The scope check caught it before independent review. After we removed it and dispatched again, the new commit passed review and all [nine delivery checks](#inside-the-factory). The board stopped at **Approval**.
 
-### Runtime / 运行环境
+<details>
+<summary><strong>Inspect the four CLI checks and the resulting handoff</strong></summary>
 
-1. Core initialization uses Linux x86-64, /usr/bin/python3 (3.9+), SQLite JSON1, timezone data, a writable local filesystem and the host's Orca plugin service. Project registration needs Git. Execution requires bubblewrap with working namespaces and the Linux tool layout. Code upgrades and restores use renameat2. Browser verification needs Node.js and the optional tools below. Windows and macOS support the snapshot viewer. Execution runs on the local Linux host.
-2. Open **Setup → Install verified browser tools** to review the list, choose **Download from official sources** and confirm, or select an absolute directory of approved copies laid out as in the tool lock. The worker checks six pinned downloads and each of 127 selected files before activation. It processes no package install scripts. Only the dedicated plugin data directory receives the tools. Allow about 211 MB for the downloads and 388 MB for the verified set, plus workspace, recording and backup space. For prerequisites outside the plugin, use the linked publisher instructions in **Official sources and licenses** and retry setup. [Tool lock](runtime/payload/dependencies.lock.json) · [Sources and archive digests](toolchain.py)
+The task was to add two unsigned integers and optionally save the result. The verifier ran the candidate in a Linux sandbox.
 
-在 **安装与接入** 中查看环境、按需安装验证工具或接入已有站点。核心使用 Linux x64、Python 3.9+、SQLite JSON1 与时区数据。项目执行另需 Git、bubblewrap 隔离能力。界面验收另需 Node.js 和下列工具。安装器只写插件数据区，系统依赖由用户按官方说明安装。Windows 和 macOS 可用快照查看器。
+| Case | Arguments | Observed result |
+| --- | --- | --- |
+| Normal input | `2 3` | Printed `5` and a newline |
+| Invalid input | `-1 3` | Exited with code 2, error on stderr, empty stdout |
+| Persistence | `--save 12 18` | Printed `30` and wrote the same bytes to `sum.txt` |
+| Regression | `0 0002` | Printed `2` and a newline |
 
-### Optional third-party tools / 按需获取的第三方工具
+Attempt 2 produced `change.patch` and `notes.json` for revision `0bca5d8`. The notes identify the base commit, patch digest, review, test evidence and rollback path. The task ended in `READY_FOR_HANDOFF`.
 
-| Component | Upstream terms and version |
+[Read the CLI verifier](runtime/payload/organization/runtime/gates/driver.py) · [Inspect the nine checks](runtime/payload/organization/runtime/orchestrator/pipeline.py)
+
+</details>
+
+## Quickstart
+
+Use **Orca Desktop 1.4.248+** with a **Linux x86-64** execution host. Windows and macOS support the Snapshot HUD viewer. The interface supports English, 简体中文, 日本語 and 한국어.
+
+### 1. Install and connect an agent
+
+In **Settings → Plugins**, search for **Software Factory**, select `leonkou.software-factory` and review its permissions. Enable the plugin and open **Setup**. It creates an empty factory offline. [Open the Orca listing](https://orca.dev/plugins/leonkou/orca-software-factory)
+
+Check for `/usr/bin/python3` (3.9+), SQLite JSON1, timezone data, Git and bubblewrap with working namespaces. The runtime needs a writable local filesystem and the Orca plugin service. Upgrades and restores use `renameat2`. The CLI task below skips the browser downloads.
+
+In **Agents & skills**, choose one setup for a fresh site. Model calls can share project context with your provider and incur charges.
+
+- **Orca bots** — Select **Discover local bots**, check the 12 distinct role assignments, then **Verify & bind**. For missing roles, paste only the missing offers into an Orca bot chat and confirm each creation card. Native dispatch requires Orca CLI 1.4.326 and an authorized run ID. The Codex executor requires Codex CLI 0.173.0.
+- **OpenCode** — Use an existing OpenCode 1.x CLI and an available model. For a local OpenAI-compatible service at `http://127.0.0.1:11434/v1`, enter `local/MODEL_ID` with your model ID. Verify the model is available before dispatch.
+
+### 2. Give the factory a small Git project
+
+Run this in a Linux shell. It creates a fresh repository and prints its absolute path.
+
+```sh
+repo=$(mktemp -d) || exit 1
+git init -b main "$repo"
+printf '%s\n' 'print("pending")' > "$repo/cli.py"
+git -C "$repo" add cli.py
+git -C "$repo" -c user.name=Example -c user.email=example@example.org commit -m "Start counter"
+realpath "$repo"
+```
+
+Choose **Import project**. Enter `counter` as the project ID, paste the printed path and select **Import or refresh**. The factory works on a managed copy of the committed branch. Your original checkout stays under your control.
+
+### 3. Define what passes
+
+Open **+ New task** and paste the JSON below. This contract limits edits to `cli.py`, sets a three-attempt budget and specifies the four checks from the replay.
+
+<details>
+<summary><strong>Copy the complete task contract for TALLY-001</strong></summary>
+
+```json
+{
+  "id": "TALLY-001",
+  "project_id": "counter",
+  "title": "Save a sum from the command line",
+  "goal": "Sum two unsigned ASCII decimal integers from 0 to 9999, allowing leading zeros. Print the sum and a newline. With --save, also write the same output to sum.txt. On invalid input, write an error to stderr only and exit 2.",
+  "type": "feature",
+  "risk": "low",
+  "priority": "P1",
+  "allowed_paths": ["cli.py"],
+  "verification_profile": "python-cli",
+  "acceptance_criteria": ["Reject signed numbers", "Preserve the trailing newline in sum.txt"],
+  "budget": {"max_attempts": 3, "max_minutes": 25, "max_changed_lines": 150},
+  "required_evidence": ["positive", "negative", "persist", "regression"],
+  "cases": [
+    {"check": "positive", "args": ["2", "3"], "exit": 0, "stdout": "5\n"},
+    {"check": "negative", "args": ["-1", "3"], "exit": 2, "stdout": ""},
+    {"check": "persist", "args": ["--save", "12", "18"], "exit": 0, "stdout": "30\n", "file": "sum.txt", "content": "30\n"},
+    {"check": "regression", "args": ["0", "0002"], "exit": 0, "stdout": "2\n"}
+  ]
+}
+```
+
+</details>
+
+Select **Freeze & enqueue**. Open `TALLY-001` and choose **Dispatch & review**. For native dispatch, enter the authorized Orca run ID first, then use **Collect reply** separately for the builder and the reviewer as each reply arrives.
+
+### 4. Inspect the patch
+
+Open the task to read the review findings and verification results. If it returns for rework, check the recorded reason before dispatching again. Select **Check gates**. Once the task is ready for handoff, save **change.patch** and **notes.json**. To check the patch against your original checkout, substitute its saved path below.
+
+```sh
+git -C "$repo" apply --check /path/to/TALLY-001-change.patch
+```
+
+## Inside the factory
+
+| What you control | What the factory checks |
 | --- | --- |
-| Playwright Core | 1.66.0, Apache-2.0 and package notices. [Microsoft](https://github.com/microsoft/playwright) |
-| Chrome Headless Shell | Chrome for Testing 160.0.8195.19, Linux x64. Review Google Chrome terms and the included component licenses. [Terms](https://www.google.com/chrome/terms/) |
-| Playwright recorder | FFmpeg revision 1013 with LGPL v2.1 notice. [Browser downloads](https://playwright.dev/docs/browsers) |
-| Verification decoder | FFmpeg 7.0.2 via imageio-ffmpeg 0.6.0. The wrapper uses BSD terms and the pinned static FFmpeg build reports GPL v3 or later. [PyPI](https://pypi.org/project/imageio-ffmpeg/0.6.0/) · [FFmpeg](https://ffmpeg.org/legal.html) |
-| CJK font | Noto Sans CJK SC Regular from notofonts, SIL OFL 1.1. [License](https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE) |
-| Fault exploration | Bombadil 0.9.0, MIT. [Release](https://github.com/antithesishq/bombadil/releases/tag/v0.9.0) |
+| **Scope** | The frozen contract pins the base, allowed files, budget and required evidence. A stray file can send the task back. |
+| **Review** | The reviewer works in a separate thread. A missing review or a P0/P1 finding blocks handoff. |
+| **Acceptance** | The evidence must match the project, task, attempt, source, verifier and commit. Changing the code invalidates the earlier result. |
+| **Delivery** | You get a patch and reviewable notes. The factory never pushes to the source repository. You perform the merge. |
 
-The repository distributes the plugin's own source and checksum metadata. Third-party tool binaries come directly from their publishers or a user-selected local directory. Downloads require review and confirmation. The downloader accepts only the fixed URLs in the source and GitHub's HTTPS release-asset redirect. The plugin makes no analytics calls.
+The plugin includes [12 role skills](runtime/payload/organization/skills) and [15 workflows](runtime/payload/organization/config/routing.yaml) for work such as research, implementation, audit and recovery. Automated P3 verification covers **single-file Python CLIs** and **self-contained offline HTML**. For HTML, describe the expected user actions and outcomes. Inspect Playwright screenshots, traces and video, then explore unexpected behavior with Bombadil.
 
-### Run a workflow / 操作流程
+<details>
+<summary><strong>Board, role binding and owner approval</strong></summary>
 
-- **Delivery board** follows committed task events by database and sequence number. It resumes after reconnecting and leaves a missing actor blank. Open **Snapshot HUD** to read the latest generated report.
-- **Agents & skills** discovers enabled local bots by registry identity, unique role names and skill digests. Review the proposed matches. For missing roles, paste only the missing offers into an Orca bot chat and accept each creation card personally. A binding checks all 12 unique identities and is fixed per site. Exact existing skills are reused. For a known earlier role skill or a new role with no skill, the runtime supplies its verified skill with the task. Conflicting files block binding. Bot home files are only changed if you explicitly save a skill through the desktop dialog. The native adapter checks Orca CLI 1.4.326. The Codex executor also requires Codex CLI 0.173.0. With an authorized run, send a read-only challenge to the selected role and verify its reply. The check validates the run, chat owner, thread, delivery times and a fresh challenge. Repeating the same run, role and identity reuses its receipt. Start a new authorized run for a new check. **Ask selected bot** is a separate project request which includes project context.
-- **OpenCode** is an alternative binding on a fresh site. A pre-existing OpenCode 1.x CLI and an available model are required. For a local OpenAI-compatible endpoint at `http://127.0.0.1:11434/v1` enter `local/MODEL_ID`. Each request gets a dedicated role agent, isolated data directories, tool-deny permissions, a deadline and a correlated receipt. Verify model availability separately. Model requests can send project context to the chosen provider and incur costs.
-- **Import project** clones a local Git repository's committed branch into plugin storage and runs registration and audit. Use **New task** to load a P3 contract JSON. P3 supports scoped single-file CLI and offline HTML workflows. In a task, choose **Dispatch & review**. Native execution requires an authorized Orca run ID and a separate **Collect reply** for the builder and reviewer. Inspect review findings, verification JSON and recordings. Rework returns to the board. A handoff requires all nine gates. Save the patch and notes from its task before removing the plugin.
-- **Decisions** opens a local Factory terminal after confirmation. Switch to it and manually confirm the operation and ID. Merging is an owner action. Recording a merge requires time-limited approval, verified parentage, the accepted tree and the commit at the managed repository’s HEAD. Squash merges also require a linked, verified PR. The plugin never types owner approval or pushes changes to your original repository.
-- **Setup → Attach read-only** connects an existing compatible factory root with a task database. **Snapshot HUD** also supports v1 HTML dashboards through the **Factory directory** setting. Generate or refresh an external snapshot with `./ai-org dashboard`. For a managed transfer, register the same project and base tree first, stop dispatch, inspect a P3 logical export, review its SHA-256 and import it. Contracts require fresh approval. Undo is available before further writes.
+The **Delivery board** follows committed events and resumes by database and sequence number after a reconnect. **Snapshot HUD** reads the latest generated report. [Empty board](images/board.png) · [Initial snapshot](images/snapshot.png)
 
-在 **智能体与技能** 核对现有角色。通过 Bot 聊天只为缺失的角色提议创建，由本人逐张确认。选择 12 个唯一身份后核验绑定，已有同版技能直接复用，新角色及已知旧版角色技能由请求包携带。未知冲突会阻止绑定。选择角色及已授权运行编号后可发起、核对只读随机挑战。原生问答验证与任务派工独立。正式任务先导入 Git 项目，在 **新建任务** 中启动工作流，按项目内证据推进或记录阻塞，再冻结合同、派工、复审、核对录像和异常测试、申请审批并保存交付件。审批需本人在本地终端输入。
+Orca discovery checks enabled bots, registry identities, unique role names and skill digests. The binding is fixed per site. Matching skills are reused. For a missing skill or a recognized earlier role skill, the request carries a verified copy. Conflicting files block binding. Saving a skill into a bot home requires a separate desktop confirmation.
 
-### Project worktrees and role practices / 项目工作树与角色方法
+Use an authorized run to send a read-only challenge. The receipt checks the run, chat owner, thread, timestamps and challenge. Repeating the same run, role and identity reuses the receipt. Start a fresh run to test again. **Ask selected bot** sends a separate request with project context. OpenCode uses role-specific agents with isolated data directories, tool-deny permissions, deadlines and correlated receipts.
+
+**Decisions** opens a local Factory terminal after confirmation. Enter the operation and ID yourself. Recording a completed merge requires time-limited approval. The managed repository’s HEAD must match the merge commit, and its tree must match the accepted tree. A merge commit must have the approved base and candidate as parents. A squash commit must have the approved base as its parent and a verified, linked PR.
+
+</details>
+
+<details>
+<summary><strong>Project worktrees, recovery and reference skills</strong></summary>
 
 Open **Import project → Project worktrees** to discover the local Orca roots. Use a registered primary GitHub checkout with an origin tracking its actual default branch, the Orca CLI, Git and authenticated GitHub CLI. Register the checkout if needed, import it, enqueue a contract and select the task. **Create** records an intent before asking Orca for a worktree. Retry after an interrupted call to reconcile it. **Link** records an existing tree as user-owned. Check the repository and close any active shells before proceeding.
 
@@ -69,32 +159,63 @@ After a passing re-review or verification, export the updated notes. **Prepare h
 
 The same commands are available from the managed live directory. Run `./ai-org capability-report` or supply a JSON object on stdin to `./ai-org ade inventory`, `./ai-org ade history` (task), `./ai-org library preview` (absolute path, optional name) or `./ai-org library match` (role and goal).
 
-在 **导入项目 → 项目工作树** 核对本机登记、真实默认分支和任务，创建或关联受管树。通过本地交付门禁后快进至候选，自行推送并通过对比链接开 PR。核验独审、CI 与主人审批后由主人在 GitHub 完成合并。同步时核对双亲或压缩合并及文件树，再审批登记，解除依赖后归档。清理须先预览，仅移除工厂创建的空闲工作树，保留本地分支，远端删支另行申请。外部业务仓库和工作树由用户管理，卸载前按需导出审计与归档记录。
+</details>
 
-使用相同项目编号和路径点击 **导入或刷新**，可快进同分支的干净托管副本。先完成进行中的工作流，并完成或取消在途任务。取消或失败后可申请放弃认领，审批后重复操作，保留工作树与分支。占用、依赖或未推送改动都会阻止释放。
+<details>
+<summary><strong>Browser verification tools, downloads and licenses</strong></summary>
 
-PR 合并前主干先行时，先同步主检出，再从任务详情选 **撤回未合并交接**。尚未关联工作树的本地任务只需任务编号。在决策中心核对新旧基线、候选和工件，批准后重复操作。刷新项目，以新编号重新冻结合同和验收。建树已明确终止时先核实分支与工作树空缺。结果未知时保留认领，重试核对原请求或迟到实例。
+Install Node.js on the execution host. In **Setup → Install verified browser tools**, review the list and confirm **Download from official sources**, or choose an absolute directory of approved files matching the lock. Allow about 211 MB for downloads and 388 MB for the verified set, plus recordings, workspaces and backups.
 
-同步中断后，在操作历史的 `ade.sync-partial` 中核对各分支实际位置。遇到文件冲突请先保全本地内容，再重试同步。系统会复核托管评审、检查和交接工件，证据变更后按提示补确认，再单独审批登记。
+The worker verifies six pinned downloads and 127 selected files before activation. It writes only to plugin storage and skips package install scripts. The repository contains checksum metadata. Binaries come from publishers or your selected directory. The downloader permits fixed URLs and GitHub’s HTTPS release-asset redirect. [Tool lock](runtime/payload/dependencies.lock.json) · [Sources and digests](toolchain.py)
 
-两棵树均已前移但补丁或清单丢失时，重试 **验明合并并同步**。系统核实仓库、分支、合并结果和平台证据，从冻结候选重新验收并生成交接文件。在决策中心补确认后再次同步，再单独审批登记。重试会从已提交记录恢复任务与审批文件。Git 写入中断时先核对暂存内容和归属。
+| Component | Upstream terms and version |
+| --- | --- |
+| Playwright Core | 1.66.0, Apache-2.0 and package notices. [Microsoft](https://github.com/microsoft/playwright) |
+| Chrome Headless Shell | Chrome for Testing 160.0.8195.19, Linux x64. Review Google Chrome terms and the included component licenses. [Terms](https://www.google.com/chrome/terms/) |
+| Playwright recorder | FFmpeg revision 1013 with LGPL v2.1 notice. [Browser downloads](https://playwright.dev/docs/browsers) |
+| Verification decoder | FFmpeg 7.0.2 via imageio-ffmpeg 0.6.0. The wrapper uses BSD terms and the pinned static FFmpeg build reports GPL v3 or later. [PyPI](https://pypi.org/project/imageio-ffmpeg/0.6.0/) · [FFmpeg](https://ffmpeg.org/legal.html) |
+| CJK font | Noto Sans CJK SC Regular from notofonts, SIL OFL 1.1. [License](https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE) |
+| Fault exploration | Bombadil 0.9.0, MIT. [Release](https://github.com/antithesishq/bombadil/releases/tag/v0.9.0) |
 
-出现 **合并后复核失败** 时，重跑失败的审查或验收，再同步补确认并单独审批登记。需要另建修复任务时，经批准执行 **解除认领并保留文件**，保留合并事实和审批链，在最新基线上冻结修复任务。
+</details>
 
-复审或复验通过后请重新导出交接记录，旧清单可用 **准备交接** 重建。合并前工件变化需要重新提审和批准。远端已合并时直接执行 **验明合并并同步**，按提示补确认后重试，再单独审批登记。登记后主检出随主干前进时，重新同步核对祖先关系，并重新预览清理范围。
+<details>
+<summary><strong>Updates, existing factories and recovery</strong></summary>
 
-在 **智能体与技能 → 本地参考技能** 预览目录或 ZIP，按名称核对正文、权利、依赖与共享范围，再选择角色和触发词。只保存选定的 SKILL.md，仅当获准角色的原始合同目标或用户问题命中时，才将参考文本送入所选模型。同源同名的非空版本须与保留的历史摘要一致。可核验匹配、回退及移除，更新后可检查角色与工具覆盖。
+- **Catalog installs.** Enable **Update plugins automatically**. Orca checks at startup and every six hours. Community and custom releases wait 12 hours from first discovery. Upgrading from 1.x requires confirmation of new permissions. Later releases from the same source with unchanged access can update automatically. Direct Git and folder installs use **Update** manually. [Orca update policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)
+- **Custom catalog.** In **⋯ → Catalog sources**, add `https://github.com/LeonKou/orca-software-factory.git` at `main` and install from that catalog. Each installation follows its chosen catalog. Export needed data before switching sources.
+- **Maintenance.** Stop dispatch before manual upgrades or restores. Check health, recover expired leases and create named backups here. Compatible upgrades back up the site and swap the verified runtime under an exclusive lock. Active work, incompatible data or a failed check block replacement. Clear the cause and retry in **Setup**. The worker respects a stopped site and an explicit rollback. A rolled-back engine needs a compatible plugin or a verified upgrade.
+- **Existing factory.** Use **Setup → Attach read-only** for a compatible root with a task database. For a v1 HTML dashboard, set **Factory directory** and run `./ai-org dashboard` to refresh the snapshot.
+- **Transfer.** Register a clean copy with the same project ID and base tree, stop dispatch, inspect the P3 logical export and verify its SHA-256 before importing. Approve imported contracts again. You can undo the import before further writes.
 
-### Storage, recovery and permissions / 恢复与卸载
+</details>
 
-The worker runs under your account. It uses settings and storage for the site and locale, workspace access to identify a local approval target and terminal permission to open the approval command. The installed engine, cloned projects, database, receipts, temporary files and local recovery copies live under Orca's `plugins-data/<plugin-key>/factory`. **Maintenance** stops dispatch, checks health, recovers leases and manages named backups, upgrades and rollback. Stop dispatch before manual upgrades and restores. A rolled-back older engine requires a compatible version or another verified upgrade. Keep the original installation source and export any needed handoff or backup outside that directory before uninstalling.
+<details>
+<summary><strong>Permissions, data and uninstall</strong></summary>
 
-Orca's standard uninstall removes the installed code and its plugin data. Disable stops the worker while retaining data. Orca supplies no dedicated plugin uninstall callback. User-created bots, exported skills, external projects, existing installations, chosen output files, model accounts and installer downloads remain user-owned. Remove a bot or saved skill separately only if you created it for this site and have no further use for it.
+The worker runs under your account. It uses settings and storage for the site and language, workspace access to identify an approval target, and terminal access to open the approval command. The plugin makes no analytics calls. [Plugin manifest](orca-plugin.json)
 
-**维护与恢复** 支持停派、健康检查、租约恢复、命名快照、升级与回滚。标准卸载会删除插件代码和托管数据，包括克隆、任务库和内部备份。请提前保存所需交付件和备份。外部项目、已接入实例、用户单独创建的 Bot、另存的技能与安装包由用户管理。禁用会保留站点。
+**Disable** stops the worker and retains data. **Uninstall** removes the installed code and `plugins-data/<plugin-key>/factory`, including managed clones, the database, receipts, temporary files and internal backups. Save handoffs and backups outside that directory first. Orca provides no dedicated uninstall callback. External repositories, attached factories, user-created bots, separately saved skills, exported files, accounts and installer downloads remain yours to manage.
 
-### Verification / 验证
+</details>
 
-Run `orca plugin validate . --json`, `orca plugin check . --json` and `orca plugin test . --json`. For a release, first commit the version on main, then publish its matching vX.Y.Z tag and GitHub Release. The catalog workflow pins the tagged commit and its exact Orca content hash, preserves earlier versions and refuses mismatched or reused tags. The community catalog independently indexes new tags on repositories with the orca-plugin topic.
+## Contributing
 
-![Factory snapshot after initial setup · 工厂初始快照](images/snapshot.png)
+Found a patch that passed when it should have failed? [Open an issue](https://github.com/LeonKou/orca-software-factory/issues/new) with a minimal, sanitized contract, your environment, the expected outcome and the observed result. A reproducible failure makes a great regression test.
+
+Run the plugin checks from the repository root before [opening a pull request](https://github.com/LeonKou/orca-software-factory/pulls).
+
+```sh
+orca plugin validate . --json
+orca plugin check . --json
+orca plugin test . --json
+```
+
+<details>
+<summary>Release process for maintainers</summary>
+
+Commit the version on `main` and publish the matching `vX.Y.Z` tag and GitHub Release. The catalog workflow pins the tagged commit and its exact Orca content hash, retains older versions and rejects mismatched or reused tags. The community catalog independently indexes new tags for repositories with the `orca-plugin` topic.
+
+</details>
+
+[MIT License](LICENSE) · [Releases](https://github.com/LeonKou/orca-software-factory/releases) · [Install in Orca](https://orca.dev/plugins/leonkou/orca-software-factory)
