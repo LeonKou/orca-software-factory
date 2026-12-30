@@ -1,5 +1,7 @@
 """Exercise the deployed runtime with temporary Git remotes and no live provider or owner."""
 import json
+import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
@@ -226,6 +228,30 @@ def exercise(root, strategy):
         approve(renewed)
 
     drift(source, 'checks')
+    # The same bytes can be staged by an unrelated process during the guard.
+    prepared = []
+    applied = []
+
+    def observe(path, *args):
+        if path == source and args[0] == 'diff' and '--binary' in args:
+            prepared.append(True)
+        if path == source and args[0] == 'apply':
+            applied.append(args)
+        return git(path, *args)
+
+    def stage_then_fail(*args):
+        if prepared:
+            git(source, 'restore', '--source='+head, '--staged', '--worktree', '--', 'cli.py')
+            raise ValueError('checksMissing')
+        return dict(proof)
+
+    with patch.object(lifecycle, 'git', observe), patch.object(host, 'reviews', stage_then_fail):
+        refused(lambda: act('sync'), 'checksMissing')
+    assert prepared and not applied and git(source, 'status', '--porcelain') == 'A  cli.py'
+    assert git(source, 'write-tree') == git(work, 'rev-parse', head+'^{tree}')
+    assert (source/'cli.py').read_bytes() == (work/'cli.py').read_bytes()
+    no_success()
+    git(source, 'restore', '--source='+base, '--staged', '--worktree', '--', 'cli.py')
     conflict(lambda: act('sync'), source, 'cli.py')
     no_success()
     # Switch to another branch pointing at the exact same object after fetch.
@@ -247,7 +273,59 @@ def exercise(root, strategy):
     assert positions['primary']['actual'] == commit and positions['managed']['actual'] == base
     conflict(lambda: act('sync'), clone, 'cli.py')
     no_success()
+    advance = lifecycle.fast_forward
+    artifact = notes.with_name('change.patch')
+    original_patch = artifact.read_bytes()
+    previous_evidence = read(notes)['evidence']
+
+    def lose_patch(target, revision):
+        advance(target, revision)
+        if target.path == clone:
+            artifact.unlink()
+
+    with patch.object(lifecycle, 'fast_forward', lose_patch):
+        refused(lambda: act('sync'), 'staleReview')
+    assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == commit
+    no_success()
+    with patch.object(host, 'reviews', side_effect=ValueError('checksMissing')):
+        refused(lambda: act('sync'), 'checksMissing')
+    assert not artifact.exists()
+    renewed = act('sync')
+    assert renewed['operation'] == 'reconfirm' and renewed == act('sync')
+    assert artifact.read_bytes() == original_patch and read(notes)['evidence'] != previous_evidence
+    refused(lambda: request_record(task_id), 'mergeMissing')
+    approve(renewed)
+
+    @contextmanager
+    def broken_commit():
+        with transaction() as db:
+            yield db
+            if db.execute("SELECT 1 FROM audit_logs WHERE action='ade.sync'").fetchone():
+                db.execute('PRAGMA defer_foreign_keys=ON')
+                db.execute('INSERT INTO task_dependencies VALUES(?,?)', (task_id, 'MISSING'))
+
+    with patch.object(lifecycle, 'transaction', broken_commit):
+        try:
+            act('sync')
+        except sqlite3.IntegrityError as error:
+            assert 'FOREIGN KEY' in str(error)
+        else:
+            raise AssertionError('Expected a deferred constraint failure')
+    no_success()
+    refused(lambda: request_record(task_id), 'mergeMissing')
+    for path in (live/'decision-center/pending').glob('D-*.json'):
+        assert rows('SELECT id FROM decisions WHERE id=?', path.stem)
+    with patch.object(lifecycle, 'save', side_effect=OSError('cache unavailable')):
+        try:
+            act('sync')
+        except OSError as error:
+            assert str(error) == 'cache unavailable'
+        else:
+            raise AssertionError('Expected a post-commit cache failure')
+    committed = request_record(task_id)
     synced = act('sync')
+    assert synced['recordApproval'] == committed and read(record)['synced'] == commit
+    assert len(rows("SELECT id FROM audit_logs WHERE action='ade.sync'")) == 1
     approve(synced['recordApproval'])
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
         findings.append(dict(severity='P1', location='cli.py:1', reason='review again'))

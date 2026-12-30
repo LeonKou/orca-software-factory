@@ -59,6 +59,8 @@ If the default branch advances before the PR merges, update the primary checkout
 
 If **Sync** stops, check **History** for the actual branch positions in `ade.sync-partial`. Resolve file conflicts locally. Retry **Sync** to recheck the hosted reviews, checks and local evidence. Approve the updated evidence if prompted before continuing to registration.
 
+If both checkouts advanced and the patch or notes disappeared, retry **Sync**. It verifies the repositories, branches, merge and hosted evidence, runs verification on the frozen candidate and rebuilds the delivery files. Review the new evidence in **Decisions**, repeat **Sync** after approval, then approve registration separately. A retry also restores missing task and approval files from committed records. Inspect any staged changes before retrying an interrupted Git write.
+
 A failed check after sync puts the task in **Post-merge recheck failed**. Retry the failed review or verification, then sync again to renew the evidence and request registration. To start separate repair work instead, obtain owner approval under **Release claim and keep files**. The factory keeps the merge facts, cancels the old registration and releases the claim. Freeze a new repair task on the current baseline.
 
 After a passing re-review or verification, export the updated notes. **Prepare handoff** rebuilds missing or stale notes. Before merging, resubmit changed evidence and request a fresh handoff. After a remote merge, use **Sync** directly. If the evidence changed or the prior grant expired, inspect the reconfirmation in **Decisions**, approve it and retry **Sync**. Registration needs separate approval. After registration, if the primary checkout has advanced with the default branch, **Sync** verifies ancestry and refreshes the cleanup baseline. Generate a new preview before removal.
@@ -74,6 +76,8 @@ The same commands are available from the managed live directory. Run `./ai-org c
 PR 合并前主干先行时，先同步主检出，再从任务详情选 **撤回未合并交接**。尚未关联工作树的本地任务只需任务编号。在决策中心核对新旧基线、候选和工件，批准后重复操作。刷新项目，以新编号重新冻结合同和验收。建树已明确终止时先核实分支与工作树空缺。结果未知时保留认领，重试核对原请求或迟到实例。
 
 同步中断后，在操作历史的 `ade.sync-partial` 中核对各分支实际位置。遇到文件冲突请先保全本地内容，再重试同步。系统会复核托管评审、检查和交接工件，证据变更后按提示补确认，再单独审批登记。
+
+两棵树均已前移但补丁或清单丢失时，重试 **验明合并并同步**。系统核实仓库、分支、合并结果和平台证据，从冻结候选重新验收并生成交接文件。在决策中心补确认后再次同步，再单独审批登记。重试会从已提交记录恢复任务与审批文件。Git 写入中断时先核对暂存内容和归属。
 
 出现 **合并后复核失败** 时，重跑失败的审查或验收，再同步补确认并单独审批登记。需要另建修复任务时，经批准执行 **解除认领并保留文件**，保留合并事实和审批链，在最新基线上冻结修复任务。
 

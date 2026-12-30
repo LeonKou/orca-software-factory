@@ -4,7 +4,7 @@ import stat
 import re
 import sys
 import time
-from core import ROOT, audit, clean, config, digest, encode, meta, one, project, require, rows, save, task, transaction, uid
+from core import ROOT, audit, clean, config, digest, encode, meta, one, project, read, require, rows, save, task, transaction, uid
 
 
 RISK={'production':'生产|部署|production|deploy','payment':'支付|资金|payment|billing','auth':'认证|登录|鉴权|login|auth|密码','permissions':'权限|permission|提权','migration':'迁移|迁库|migration|drop table','sensitive':'敏感|隐私|个人数据|凭据|凭证|secret','external':'对外|发送邮件|远程|推送|publish|remote|push|send mail','cost':'付费|购买|高成本|购买服务','policy':'门禁|组织规则|核心策略','dependency':'升级依赖|新增依赖|install dependency'}
@@ -23,6 +23,44 @@ def protection(contract):
         return 'policy'
 
 
+def reconcile_pending(p,t):
+    # Serialize cache repair with decisions for this site. Quarantine only
+    # recognizable legacy requests for this exact task, preserving their bytes.
+    folder=ROOT/'decision-center/pending'
+    require(folder.resolve()==folder,'projectPath')
+    with transaction() as db:
+        records={row['id']:row for row in rows('SELECT id,status,details FROM decisions WHERE project IS ? AND task IS ?',p,t,db=db)}
+        pending={did:json.loads(row['details']) for did,row in records.items() if row['status'] in ('PENDING','DEFERRED')}
+        for path in folder.glob('D-*.json'):
+            if not re.fullmatch(r'D-[a-f0-9]{16}',path.stem) or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                details=read(path)
+            except (ValueError,OSError):
+                continue
+            scope=details.get('scope') if isinstance(details,dict) else None
+            if not isinstance(scope,dict) or scope.get('project')!=p or scope.get('task')!=t:
+                continue
+            if path.stem in pending:
+                continue
+            if path.stem in records and json.loads(records[path.stem]['details'])==details:
+                path.unlink(missing_ok=True)
+            elif (scope.get('operation')=='policy' and str(scope.get('target','')).startswith(('record-merge:','ade:')) and
+                  not rows('SELECT id FROM decisions WHERE id=?',path.stem,db=db)):
+                path.rename(path.with_suffix('.orphan-'+uid('copy')))
+        for did,details in pending.items():
+            path=folder/(did+'.json')
+            require(path.resolve()==path,'projectPath')
+            try:
+                cached=read(path)
+            except (FileNotFoundError,json.JSONDecodeError):
+                cached=None
+            if cached!=details:
+                if path.exists():
+                    path.rename(path.with_suffix('.conflict-'+uid('copy')))
+                save(path,details)
+
+
 def request(db,p,t,op,target,summary,reason):
     require(op in config('permissions.yaml')['approval'],'未知授权类型')
     clean([p,t,op,target,summary,reason])
@@ -31,13 +69,13 @@ def request(db,p,t,op,target,summary,reason):
     if p:
         project(p,db)
     prior=rows("SELECT id FROM decisions WHERE project IS ? AND task IS ? AND operation=? AND target=? AND digest=? AND status IN ('PENDING','DEFERRED')",p,t,op,target,summary,db=db)
+    db.after_commit.append(lambda:reconcile_pending(p,t))
     if prior:
         return prior[0]['id']
     did=uid('D')
     level='L3' if op in ('production','payment','permissions','sensitive','migration') else 'L2'
     details=dict(title=f'{op} · {target}',background=reason,scope=dict(project=p,task=t,operation=op,target=target,digest=summary),options=['限时批准','拒绝','延后'],recommendation='核实目标和变更摘要后限时批准，范围有疑问时延后',reason='涉及受保护操作，需要 Human Owner 决定',cost='仅本地登记，外部费用未核定',risks=[op,'授权范围误用'],impact_if_delayed='仅阻塞关联操作',blocking=True,reversible=level!='L3')
     db.execute("INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,'PENDING',NULL,NULL,NULL,NULL,?)",(did,p,t,op,target,summary,level,encode(details),time.time()))
-    save(ROOT/'decision-center/pending'/(did+'.json'),details)
     audit(db,'secretary','DECISION_REQUEST',p,t,dict(id=did,scope=details['scope']))
     return did
 
@@ -90,10 +128,8 @@ def decide(did,action,minutes,conditions):
                 if (target,summary)==(info['target'],info['digest']):
                     fail(db,item['id'],'主人拒绝本次交接 '+did,actor='secretary')
         result=one('SELECT * FROM decisions WHERE id=?',did,db=db)
-        save(ROOT/'decision-center/history'/f'{did}-{int(now)}.json',result)
-        if info['project']:
-            save(meta(info['project'])/'decisions'/(did+'.json'),result)
-    pending=ROOT/'decision-center/pending'/(did+'.json')
-    if state!='DEFERRED':
-        pending.unlink(missing_ok=True)
+    reconcile_pending(info['project'],info['task'])
+    save(ROOT/'decision-center/history'/f'{did}-{int(now)}.json',result)
+    if info['project']:
+        save(meta(info['project'])/'decisions'/(did+'.json'),result)
     return result

@@ -2,7 +2,7 @@ import json
 import re
 import time
 from pathlib import Path
-from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
+from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
 from decisions import request, protection, authorized
 from gates import web
 
@@ -205,9 +205,8 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
 def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
     item=task(t,db)
     if item['status'] in ('READY_FOR_HANDOFF','MERGE_BLOCKED'):
-        record=meta(item['project'])/'tasks'/(t+'.ade.json')
-        require(record.resolve()==record,'projectPath')
-        if record.exists() and read(record).get('merged'):
+        state=managed_state(item,db)
+        if state.get('merged') or state.get('recovery'):
             if item['status']=='MERGE_BLOCKED':
                 audit(db,actor,'merge.recheck.failed',item['project'],t,dict(reason=reason,evidence=evidence))
                 return item

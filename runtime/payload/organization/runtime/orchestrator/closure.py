@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from core import digest, git, meta, one, project, read, require, task, transaction
+from core import digest, git, managed_state, meta, one, project, read, require, task, transaction
 from decisions import approval_id, authorized, request
 from scheduler.queueing import transition
 from orchestrator.pipeline import gates
@@ -34,10 +34,10 @@ def binding(item,report,db,state=None):
     scope=[item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence]
     managed=meta(item['project'])/'tasks'/(t+'.ade.json')
     require(managed.resolve()==managed,'projectPath')
-    if state is not None or managed.exists():
-        if state is None:
-            state=read(managed)
-        require(state.get('merged') and state.get('checks') and not state.get('released'),'mergeMissing')
+    if state is None:
+        state=managed_state(item,db)
+    if state or managed.exists():
+        require(state.get('merged') and state.get('checks') and not state.get('released') and not state.get('recovery'),'mergeMissing')
         require(state.get('primaryInstance'),'staleReview')
         require(ref=='refs/heads/'+state['default'] and git(repo,'rev-parse',ref)==state['merged']['commit'],'upstreamChanged')
         verify_checkout(state,repo)
@@ -68,15 +68,15 @@ def git_proof(repo,item,commit):
     parents=git(repo,'show','-s','--format=%P',commit).split()
     path=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
     require(path.resolve()==path,'projectPath')
-    if path.exists() or parents==[item['base']]:
+    state=managed_state(item)
+    if state or path.exists() or parents==[item['base']]:
         require(parents in ([item['base']],[item['base'],item['head']]),'mergeMissing')
-        require(path.resolve()==path and path.is_file(),'mergeMissing')
-        state=read(path)
         require(state.get('merged') and state['merged']['commit']==commit and state['candidate']==item['head'] and
                 state['base']==item['base'] and state['checks']['head']==item['head'],'mergeMissing')
         from adapters.orca_projects import reviews
         proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
-        require(proof['merge']==commit and proof['reviewers'],'mergeMissing')
+        require(proof['merge']==commit and proof['reviewers'] and proof['pr']==state['pr'] and
+                proof['head']==item['head'],'mergeMissing')
         verify_checkout(state,repo)
         require(all(proof[k]==state['checks'][k] for k in ('reviewers','reviewIds','checks','statuses')),'staleReview')
     else:

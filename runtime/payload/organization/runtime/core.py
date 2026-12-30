@@ -7,6 +7,7 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,8 +56,11 @@ def save(path, data):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(uid('.write'))
-    temp.write_text(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n')
-    temp.replace(path)
+    try:
+        temp.write_text(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
     return str(path.relative_to(ROOT))
 
 
@@ -93,8 +97,15 @@ def clean(value):
     return value
 
 
+class Connection(sqlite3.Connection):
+    """Queue derived files until SQLite has accepted the whole transaction."""
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.after_commit=[]
+
+
 def connect():
-    db=sqlite3.connect(STORE,timeout=20,isolation_level=None)
+    db=sqlite3.connect(STORE,timeout=20,isolation_level=None,factory=Connection)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     return db
@@ -112,6 +123,8 @@ def transaction():
         raise
     finally:
         db.close()
+    for publish in db.after_commit:
+        publish()
 
 
 def rows(sql,*args,db=None):
@@ -137,6 +150,18 @@ def task(t,db=None):
     return one('SELECT * FROM tasks WHERE id=?',t,db=db)
 
 
+def managed_state(item,db=None):
+    # A partial observation records Git positions, never an approved handoff.
+    records=rows("""SELECT details FROM audit_logs WHERE project=? AND task=?
+        AND action LIKE 'ade.%' AND action!='ade.sync-partial' ORDER BY id DESC LIMIT 1""",
+        item['project'],item['id'],db=db)
+    if not records:
+        return {}
+    state=json.loads(records[0]['details'])
+    require(state['task']==item['id'] and state['project']==item['project'] and state['base']==item['base'],'registryConflict')
+    return state
+
+
 def meta(p):
     require(re.fullmatch('[a-z][a-z0-9-]{1,48}',p) and p not in ('registry','templates'),'项目 ID 无效')
     path=ROOT/'projects'/p
@@ -160,10 +185,24 @@ def git_command(root,*args):
     return cmd,env
 
 
+applied_index=ContextVar('applied_index',default=None)
+
+
+def index_identity(index):
+    # Ignore access time. A changed index inode or metadata after apply
+    # invalidates our right to undo it, even when its tree is identical.
+    stat=index.stat()
+    return stat.st_dev,stat.st_ino,stat.st_ctime_ns,stat.st_mtime_ns
+
+
 def git(root,*args):
     cmd,env=git_command(root,*args)
     proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30)
     require(proc.returncode==0,'Git '+args[0]+' 失败 '+SECRET.sub('[redacted]',proc.stderr[:240]))
+    if args[:2]==('apply','--index'):
+        receipt=applied_index.get()
+        if receipt and receipt['path']==root and receipt['patch']==args[-1]:
+            receipt['written']=index_identity(receipt['index'])
     return proc.stdout.rstrip('\n')
 
 

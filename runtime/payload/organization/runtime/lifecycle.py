@@ -8,17 +8,17 @@ import subprocess
 import tempfile
 from urllib.parse import quote
 from adapters import orca_projects as host
-from core import (ROOT, Refused, audit, clean, digest, git, git_command, meta, project, read, require, rows,
+from core import (ROOT, applied_index, audit, clean, digest, git, git_command, index_identity, managed_state, meta, project, read, require, rows,
                   save, task, transaction, uid)
-from decisions import approval_id, request
-from orchestrator.pipeline import gates
+from decisions import approval_id, reconcile_pending, request
+from orchestrator.pipeline import gates, scope as candidate_scope, verify
 
 
 def checkpoint(item,file,state,event):
     with transaction() as db:
         require(task(item['id'],db)['version']==item['version'],'staleReview')
         audit(db,'portfolio','ade.'+event,item['project'],item['id'],state)
-        save(file,clean(state))
+    save(file,clean(state))
     return state
 
 
@@ -100,9 +100,10 @@ def matching(trees,branch):
 def unclaimed(state,tree):
     # The site-wide ADE lock serializes claims across projects, including aliases of one checkout.
     # An interrupted create reserves the branch until its instance can be reconciled.
-    for path in (ROOT/'projects').glob('*/tasks/*.ade.json'):
-        require(path.resolve()==path,'registryConflict')
-        other=read(path)
+    for row in rows("""SELECT details FROM audit_logs WHERE id IN
+            (SELECT MAX(id) FROM audit_logs WHERE task IS NOT NULL AND action LIKE 'ade.%'
+            AND action!='ade.sync-partial' GROUP BY task)"""):
+        other=json.loads(row['details'])
         if other['task']==state['task'] or other.get('removed') or other.get('released'):
             continue
         if other['repo']==state['repo']:
@@ -207,6 +208,49 @@ def confirm_proof(state,proof,tip):
     require(remote(state['repository'],state['default'])[0]==tip,'baselineChanged')
 
 
+def delivery_missing(item):
+    folder=meta(item['project'])/'releases'/item['id']/item['head']
+    return not (folder/'change.patch').exists() or not (folder/'notes.json').exists()
+
+
+def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
+    # Re-establish a verified observation, never a registration grant. The
+    # candidate must pass a new independent verification before it can be signed.
+    root=Path(state['path'])
+    t=item['id']
+    require(state.get('original') and not state.get('released'),'mergeMissing')
+    prior=state.get('merged') or state.get('recovery',{}).get('merge')
+    require(not prior or prior==result,'mergeMissing')
+    candidate_scope(item,merged=result['commit'])
+    primary=Checkout(root,state['default'],tip)
+    managed=Checkout(clone,state['default'],result['commit'])
+    feature=Checkout(tree['path'],state['branch'],item['head'])
+
+    def confirm_recovery():
+        check_targets(state,main,tree)
+        confirm_proof(state,proof,tip)
+        for target in (primary,managed,feature):
+            target.verify(target.old)
+            require(clean_tree(target.path,True)==target.old,'baselineChanged')
+        require(git(clone,'config','--local','--get','factory.source')==str(root),'upstreamChanged')
+        require(git(clone,'show','-s','--format=%P','HEAD').split()==result['parents'] and
+                git(clone,'rev-parse','HEAD^{tree}')==result['tree']==git(clone,'rev-parse',item['head']+'^{tree}'),'mergeMissing')
+        git(root,'merge-base','--is-ancestor',result['commit'],tip)
+
+    confirm_recovery()
+    with transaction() as db:
+        require(task(t,db)['version']==item['version'] and managed_state(item,db)==state,'staleReview')
+        last=rows('SELECT id FROM evidence WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC,rowid DESC LIMIT 1',
+                  t,item['attempt'],item['head'],db=db)
+        require(last,'staleReview')
+        state['recovery']=dict(merge=result,previousEvidence=last[0]['id'])
+        db.execute("UPDATE decisions SET status='SUPERSEDED' WHERE task=? AND target LIKE 'record-merge:%' AND status IN ('PENDING','DEFERRED')",(t,))
+        audit(db,'portfolio','ade.recovery',item['project'],t,state)
+    save(record,state)
+    require(verify(item,delivery_guard=confirm_recovery)['result']=='PASS','staleReview')
+    confirm_recovery()
+
+
 def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
     root=Path(state['path'])
     t=item['id']
@@ -214,7 +258,7 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
     if state.get('merged'):
         require(state['merged']==result,'mergeMissing')
     scope=handoff_scope(state,proof,files)
-    if not approved_handoff(item,state,scope,active=True):
+    if state.get('recovery') or not approved_handoff(item,state,scope,active=True):
         scope=handoff_scope(state,proof,files,result)
         receipt={}
         pending=approval(item,'reconfirm',scope,receipt)
@@ -239,7 +283,7 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
         require(clean_tree(feature.path,True)==item['head'],'dirtyTree')
         require(git(clone,'config','--local','--get','factory.source')==str(root),'registryConflict')
         confirm_proof(state,proof,tip)
-        require(task(t,db)['version']==item['version'] and read(record)==snapshot,'staleReview')
+        require(task(t,db)['version']==item['version'] and read(record)==snapshot==managed_state(item,db),'staleReview')
         for target,revision in expected.items():
             target.verify(revision)
         # While the managed index is staged its HEAD still denotes the old
@@ -269,13 +313,17 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
             advance(managed,result['commit'],db)
             require(clean_tree(root,True)==tip and clean_tree(clone,True)==result['commit'],'dirtyTree')
             completed=dict(state,**files,checks=proof,merged=result,synced=tip,primaryInstance=main['instance'])
+            completed.pop('recovery',None)
             report=confirm(db)
             bound=binding(item,report,db,completed)
             confirm(db)
-            audit(db,'portfolio','ade.sync',item['project'],t,completed)
+            if managed_state(item,db)!=completed:
+                audit(db,'portfolio','ade.sync',item['project'],t,completed)
             receipt=request_bound(db,item,bound)
-            save(record,clean(completed))
     except Exception:
+        committed=managed_state(item)
+        if committed.get('synced')==tip and committed.get('handoff')==state.get('handoff') and not committed.get('recovery'):
+            raise
         # Git commits survive a SQLite rollback. Keep observed positions apart
         # from the last successful handoff so a retry can verify both again.
         progress={}
@@ -285,8 +333,11 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
         if any(part['before']!=part['actual'] for part in progress.values()):
             with transaction() as db:
                 audit(db,'portfolio','ade.sync-partial',item['project'],t,
-                      dict(positions=progress,merge=result,handoff=state['handoff'],checks=scope['checks']))
+                      dict(positions=progress,merge=result,handoff=state['handoff'],checks=scope['checks'],
+                           deliveryMissing=delivery_missing(item)))
         raise
+    if snapshot!=completed:
+        save(record,clean(completed))
     return dict(completed,recordApproval=receipt)
 
 
@@ -312,7 +363,7 @@ class Checkout:
         require(git(self.path,'rev-parse',self.ref)==expected==git(self.path,'rev-parse','HEAD'),'baselineChanged')
 
 
-def apply_tree(path,old,new,guard=None):
+def apply_tree(path,old,new,guard=None,receipt=None):
     # read-tree may silently replace ignored files. Indexed patches check
     # additions against the filesystem even when the path is ignored.
     with tempfile.TemporaryDirectory() as folder:
@@ -322,15 +373,13 @@ def apply_tree(path,old,new,guard=None):
             '--output='+str(patch),old,new,'--')
         if guard:
             guard()
+        if receipt is not None:
+            receipt.update(path=path,patch=str(patch),index=Path(git(path,'rev-parse','--path-format=absolute','--git-path','index')))
+        token=applied_index.set(receipt)
         try:
             git(path,'apply','--index','--binary','--whitespace=nowarn','--allow-empty',str(patch))
-        except Refused as error:
-            # A rejected indexed patch may be observing somebody else's index.
-            raise PatchRejected(str(error)) from error
-
-
-class PatchRejected(Refused):
-    pass
+        finally:
+            applied_index.reset(token)
 
 
 def fast_forward(target,commit):
@@ -346,7 +395,7 @@ def fast_forward(target,commit):
     command,env=git_command(path,'update-ref','--no-deref','--stdin','-m','Software Factory fast-forward')
     with subprocess.Popen(command,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL,text=True) as proc:
-        updating=False
+        receipt={}
         try:
             proc.stdin.write(f'start\nupdate {target.ref} {commit} {old}\n')
             if target.tracking and target.tracking[1]!=commit:
@@ -358,26 +407,27 @@ def fast_forward(target,commit):
             target.verify(old)
             require(clean_tree(path,True)==old,'baselineChanged')
             if old!=commit:
-                updating=True
-                apply_tree(path,old,commit,target.guard)
+                apply_tree(path,old,commit,target.guard,receipt)
             target.verify(old)
             if target.guard:
-                target.guard(staged=updating)
+                target.guard(staged='written' in receipt)
             target.verify(old)
-            require(git(path,'write-tree')==git(path,'rev-parse',commit+'^{tree}') and
+            require(not git(path,'diff','--cached','--name-only',commit,'--') and
                     not git(path,'diff','--name-only'),'dirtyTree')
             output,_=proc.communicate('commit\n',timeout=30)
             require(proc.returncode==0 and output=='commit: ok\n','baselineChanged')
-        except PatchRejected:
-            raise
         except Exception:
-            # Undo only a complete index transition made by this transaction. A
-            # mixed index or concurrent user edit is left for manual reconciliation.
-            if updating and proc.poll() is None:
+            # Only the subprocess that successfully applied this exact patch
+            # can supply a receipt. A matching tree alone proves no ownership.
+            if 'written' in receipt and proc.poll() is None:
                 target.verify(old)
-                if (git(path,'rev-parse',old+'^{tree}')!=git(path,'rev-parse',commit+'^{tree}') and
-                        git(path,'write-tree')==git(path,'rev-parse',commit+'^{tree}') and not git(path,'diff','--name-only')):
-                    apply_tree(path,commit,old)
+                if (index_identity(receipt['index'])==receipt['written'] and
+                        git(path,'rev-parse',old+'^{tree}')!=git(path,'rev-parse',commit+'^{tree}') and
+                        not git(path,'diff','--cached','--name-only',commit,'--') and not git(path,'diff','--name-only')):
+                    def still_owned():
+                        target.verify(old)
+                        require(index_identity(receipt['index'])==receipt['written'],'dirtyTree')
+                    apply_tree(path,commit,old,still_owned)
             raise
         finally:
             if proc.poll() is None:
@@ -447,7 +497,7 @@ def release_scope(item,state,op,tree,head,upstream,tip):
         require(head==item['base'] and not host.github(state['repository'],
                 '/git/matching-refs/heads/'+quote(state['branch'],safe='/')),'unpublished')
     if op=='withdraw':
-        require(item['status']=='READY_FOR_HANDOFF' and not state.get('merged'),'staleReview')
+        require(item['status']=='READY_FOR_HANDOFF' and not state.get('merged') and not state.get('recovery'),'staleReview')
         require(tip!=item['base'] and clean_tree(root,True)==tip==git(root,'rev-parse','@{upstream}'),'baselineChanged')
         main=matching(host.worktrees(state['repo']),state['default'])
         require(main and main['main'] and main['path']==str(root) and not main['occupied'],'treeBusy')
@@ -466,11 +516,12 @@ def release_scope(item,state,op,tree,head,upstream,tip):
             # PR number was saved before the default branch moved.
             scope['pulls']=host.unmerged_pulls(state['repository'],state['branch'],state['default'],head)
         scope['localEvidence']=artifacts(item,gates(item['id']))
-    elif state.get('merged'):
+    elif state.get('merged') or state.get('recovery'):
         require(item['status'] in ('MERGE_BLOCKED','NEEDS_CHANGES','CANCELLED','BLOCKED','FAILED') and
                 head==item['head']==state['candidate'],'staleReview')
         require(git(root,'rev-parse','refs/heads/'+state['default'])==tip,'baselineChanged')
-        git(root,'merge-base','--is-ancestor',state['merged']['commit'],tip)
+        observed=state.get('merged') or state['recovery']['merge']
+        git(root,'merge-base','--is-ancestor',observed['commit'],tip)
         scope['latest']={table:rows('SELECT id,result FROM '+table+' WHERE task=? ORDER BY at DESC,rowid DESC LIMIT 1',item['id'])
                          for table in ('reviews','evidence')}
     else:
@@ -502,6 +553,7 @@ def release_claim(item,record,state,op,tree,head,upstream,tip):
         audit(db,'portfolio','ade.'+op,item['project'],t,state)
     # The committed audit entry is authoritative if the process stops before this cache write.
     save(record,clean(state))
+    reconcile_pending(item['project'],item['id'])
     return state
 
 
@@ -566,17 +618,20 @@ def manage(op,params):
     root=Path(git(clone,'config','--local','--get','factory.source'))
     record=meta(item['project'])/'tasks'/(t+'.ade.json')
     require(record.resolve()==record,'projectPath')
-    state=read(record) if record.exists() else {}
-    if item['status'] in ('CANCELLED','FAILED') and not state.get('released'):
-        released=rows("SELECT details FROM audit_logs WHERE task=? AND action IN ('ade.withdraw','ade.abandon') ORDER BY id DESC LIMIT 1",t)
-        if released:
-            state=json.loads(released[0]['details'])
-            require(state.get('released') and state['task']==t,'registryConflict')
-            save(record,state)
+    state=managed_state(item)
+    require(state or not record.exists(),'registryConflict')
+    if state:
+        try:
+            cached=read(record)
+        except (FileNotFoundError,json.JSONDecodeError):
+            cached=None
+        if cached!=state:
+            save(record,clean(state))
+    reconcile_pending(item['project'],t)
     if state.get('localOnly'):
         require(op=='withdraw' and state.get('released') and state['task']==t and state['path']==str(root),'treeMissing')
         return state
-    if op=='withdraw' and not record.exists():
+    if op=='withdraw' and not state:
         default=git(clone,'branch','--show-current')
         require(default,'upstreamChanged')
         state=dict(task=t,project=item['project'],path=str(root),base=item['base'],default=default,
@@ -653,7 +708,8 @@ def manage(op,params):
         current=git(clone,'rev-parse','HEAD')
         if op=='sync' and current!=item['base']:
             require(current==state.get('merged',{}).get('commit') or state.get('original'),'mergeMissing')
-        files=artifacts(item,gates(t,merged=current if op=='sync' else None))
+        if op!='sync':
+            files=artifacts(item,gates(t))
     if op in ('submit','review','merge'):
         pushed,_=remote(repo,branch)
         require(upstream and pushed==head==git(folder,'rev-parse','@{upstream}'),'unpublished')
@@ -690,6 +746,14 @@ def manage(op,params):
     result=merged(root,state,proof,tip)
     if not done:
         require(op=='sync','mergeMissing')
+        report=gates(t,merged=current)
+        if current==result['commit']:
+            last=rows("SELECT details FROM audit_logs WHERE task=? AND action IN ('ade.sync','ade.sync-partial','ade.recovery') ORDER BY id DESC LIMIT 1",t)
+            lost=last and json.loads(last[0]['details']).get('deliveryMissing')
+            if lost or delivery_missing(item) or (state.get('recovery') and report['result']!='PASS'):
+                recover_delivery(item,state,record,main,tree,tip,proof,result,clone)
+                report=gates(t,merged=current)
+        files=artifacts(item,report)
         return synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files)
     require(state['merged']==result and local==tip,'mergeMissing')
     git(root,'merge-base','--is-ancestor',state['synced'],tip)
