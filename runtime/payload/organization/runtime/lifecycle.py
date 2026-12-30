@@ -10,7 +10,7 @@ from urllib.parse import quote
 from adapters import orca_projects as host
 from core import (ROOT, audit, clean, digest, git, git_command, managed_state, meta, project, read, require, rows,
                   save, task, transaction, uid)
-from decisions import approval_id, reconcile_pending, request, supersede_registration
+from decisions import approval_id, reconcile_pending, request, supersede_handoff
 from orchestrator.pipeline import delivery_snapshot, gates, last_delivery, scope as candidate_scope, verify
 
 
@@ -30,9 +30,14 @@ def approval(item,action,proof,receipt=None):
         args=(db,item['project'],item['id'],'policy',target,key)
         decision=approval_id(*args)
         if action=='reconfirm':
-            signed=managed_state(item,db).get('handoff',{})
+            state=managed_state(item,db)
+            signed=state.get('handoff',{})
+            if item['status']=='READY_FOR_HANDOFF':
+                clone=project(item['project'],db)['root']
+                report=gates(item['id'],merged=git(clone,'rev-parse','HEAD'),db=db)
+                require(all(proof[k]==v for k,v in artifacts(item,report).items()),'staleReview')
             if not decision or signed.get('digest')!=key or signed.get('decision')!=decision:
-                supersede_registration(db,item)
+                supersede_handoff(db,item,keep=(target,key))
         if not decision:
             return dict(decision=request(*args,json.dumps(proof,ensure_ascii=False)),operation=action,digest=key)
         if receipt is not None:
@@ -60,6 +65,54 @@ def handoff_scope(state,checks,files,observed=None):
     if observed:
         scope.update(observedMerge=observed,original=state.get('original'))
     return scope
+
+
+def reconfirmation_scope(item,state,proof,files,result):
+    scope=handoff_scope(state,proof,files,result)
+    if item['status']=='DONE':
+        # A post-registration change to hosted checks is a separate decision.
+        scope['doneVersion']=item['version']
+    return scope
+
+
+def current_reconfirmation(item,db,request_scope):
+    require(item['status'] in ('READY_FOR_HANDOFF','DONE'),'staleReview')
+    state=managed_state(item,db)
+    require(state.get('candidate')==item['head'] and not state.get('released') and not state.get('removed'),'staleReview')
+    root=Path(state['path'])
+    clone=Path(project(item['project'],db)['root'])
+    require(git(clone,'config','--local','--get','factory.source')==str(root),'registryConflict')
+    trees=host.worktrees(state['repo'])
+    main=matching(trees,state['default'])
+    tree=matching(trees,state['branch'])
+    require(main and main['main'] and main['instance']==state['primaryInstance'] and main['path']==str(root) and
+            tree and not tree['main'] and not tree['archived'] and tree['id']==state['tree'] and
+            tree['instance']==state['instance'] and tree['path']==state['workspace'],'registryConflict')
+    check_targets(state,main,tree)
+    require(git(tree['path'],'branch','--show-current')==state['branch'] and
+            clean_tree(Path(tree['path']),True)==item['head'],'staleReview')
+    tip,_=remote(state['repository'],state['default'])
+    proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
+    require(proof['head']==item['head'] and proof['pr']==state['pr'],'staleReview')
+    result=merged(root,state,proof,tip)
+    observed=state.get('merged') or state.get('recovery',{}).get('merge')
+    require(not observed or result==observed,'mergeMissing')
+    current=git(clone,'rev-parse','HEAD')
+    require(current in (item['base'],result['commit']) and git(clone,'branch','--show-current')==state['default'],'mergeMissing')
+    confirm_proof(state,proof,tip)
+    if item['status']=='DONE':
+        require(request_scope.get('doneVersion')==item['version'] and state['merged']==result and
+                current==result['commit'] and clean_tree(root)==tip,'staleReview')
+        files=artifacts(item,state['paths'])
+        require(all(state[k]==v for k,v in files.items()) and checks_changed(state,proof),'staleReview')
+    else:
+        files=artifacts(item,gates(item['id'],merged=current,db=db))
+        require(state.get('recovery') or not approved_handoff(item,state,handoff_scope(state,proof,files),db,active=True),'staleReview')
+    return 'ade:reconfirm:'+state['branch'],digest(reconfirmation_scope(item,state,proof,files,result))
+
+
+def checks_changed(state,proof):
+    return any(proof[k]!=state['checks'][k] for k in ('pr','head','reviewers','reviewIds','checks','statuses'))
 
 
 def approved_handoff(item,state,scope,db=None,*,active=False):
@@ -259,7 +312,7 @@ def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
         if not recovery or last_delivery(item,db).get('recovery')==recovery['previousEvidence']:
             folder=meta(item['project'])/'releases'/t/item['head']
             state['recovery']=dict(merge=result,previousEvidence=last[0]['id'],originals=delivery_snapshot(folder))
-        supersede_registration(db,item)
+        supersede_handoff(db,item)
         audit(db,'portfolio','ade.recovery',item['project'],t,state)
     save(record,state)
     require(verify(item,delivery_guard=confirm_recovery)['result']=='PASS','staleReview')
@@ -274,7 +327,7 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
         require(state['merged']==result,'mergeMissing')
     scope=handoff_scope(state,proof,files)
     if state.get('recovery') or not approved_handoff(item,state,scope,active=True):
-        scope=handoff_scope(state,proof,files,result)
+        scope=reconfirmation_scope(item,state,proof,files,result)
         receipt={}
         pending=approval(item,'reconfirm',scope,receipt)
         if pending:
@@ -758,13 +811,16 @@ def manage(op,params):
     git(root,'merge-base','--is-ancestor',state['synced'],tip)
     confirm_proof(state,proof,tip)
     require(files==artifacts(item,state['paths']),'staleReview')
-    keys=('pr','head','reviewers','reviewIds','checks','statuses')
-    if any(proof[k]!=state['checks'][k] for k in keys):
-        pending=approval(item,'reconfirm',handoff_scope(state,proof,files,result))
+    if checks_changed(state,proof):
+        pending=approval(item,'reconfirm',reconfirmation_scope(item,state,proof,files,result))
         if pending:
             return pending
         state['checks']=proof
         checkpoint(item,record,state,'reconfirmed')
+    else:
+        with transaction() as db:
+            require(managed_state(item,db)==state,'staleReview')
+            supersede_handoff(db,item)
     if tip!=state['synced']:
         state.update(synced=tip)
         checkpoint(item,record,state,'tip-refreshed')

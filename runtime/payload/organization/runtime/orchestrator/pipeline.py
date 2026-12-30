@@ -9,7 +9,7 @@ from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, d
                   git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
 from scheduler.queueing import (approved, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
-from decisions import supersede_registration
+from decisions import supersede_handoff
 from gates.driver import identity, verify_code
 
 from gates import web
@@ -109,7 +109,7 @@ def review(item):
         current=execution_guard(item,db)
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
-        supersede_registration(db,current)
+        supersede_handoff(db,current)
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
         if current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
@@ -148,7 +148,7 @@ def verify(item,explore=False,*,delivery_guard=None):
         save(dest,clean(result))
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
-        supersede_registration(db,current)
+        supersede_handoff(db,current)
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
         if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
@@ -245,10 +245,33 @@ def preserve_delivery(folder,backup,originals):
         saved=backup/name
         require(saved.resolve()==saved and not saved.is_symlink(),'projectPath')
         if not saved.exists():
-            require(source.is_file() and digest(source)==expected,'交接原件已变化')
+            require(source.is_file() and digest(source)==expected,
+                    name+' 原件已变化，请另存当前文件并恢复原件后重试交接')
             backup.mkdir(mode=0o700,exist_ok=True)
             source.rename(saved)
-        require(saved.is_file() and digest(saved)==expected,'交接备份已变化')
+        require(saved.is_file() and digest(saved)==expected,
+                name+' 备份已变化，请核对并恢复原备份后重试交接')
+
+
+def publish_delivery_file(path,data):
+    # A previous attempt may have moved the original or written only the patch.
+    # Never replace a file that arrived after that attempt, even during publish.
+    staged=path.with_name(uid('.delivery'))
+    try:
+        save(staged,data)
+        if path.exists():
+            require(path.resolve()==path and path.is_file(),'projectPath')
+            if digest(path)==digest(staged):
+                return
+            saved=path.parent/uid('superseded')
+            saved.mkdir(mode=0o700)
+            path.rename(saved/path.name)
+        try:
+            os.link(staged,path)
+        except FileExistsError as exc:
+            raise Refused(path.name+' 写入时出现新文件，请核对后重试交接，原件会另存') from exc
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def delivery_snapshot(folder):
@@ -299,13 +322,14 @@ def handoff(t,*,recheck=False,delivery_guard=None):
                     current.get('notes.json')!=state.get('notes') or current.get('change.patch')!=notes['patch']):
                 raise Refused('需通过同步重新验证交接工件')
             preserve_delivery(folder,folder/uid('superseded'),current)
-        save(folder/'change.patch',patch)
-        save(folder/'notes.json',notes)
+        publish_delivery_file(folder/'change.patch',patch)
+        publish_delivery_file(folder/'notes.json',notes)
         require(gates(t,db=db,rebuild=True)==report,'交付版本变化')
         files=check_delivery(item,report)
         published=dict(revision=item['head'],files=files,evidence=report['evidence'],
                        recovery=recovery and recovery['previousEvidence'])
         if published!=previous:
+            supersede_handoff(db,item)
             audit(db,'release','handoff.published',item['project'],t,published)
         return str(folder)
 

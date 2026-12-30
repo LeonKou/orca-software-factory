@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 from core import digest, git, managed_state, meta, one, project, require, task, transaction
-from decisions import approval_id, authorized, request, supersede_registration
+from decisions import approval_id, authorized, request, supersede_handoff
 from scheduler.queueing import transition
 from orchestrator.pipeline import gates
 
@@ -103,7 +103,7 @@ def request_record(t):
 
 def request_bound(db,item,bound):
     _,target,summary=bound
-    supersede_registration(db,item,keep=(target,summary))
+    supersede_handoff(db,item,keep=(target,summary))
     args=(db,item['project'],item['id'],'policy',target,summary)
     did=approval_id(*args) or request(*args,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
     return dict(decision=did,target=target,digest=summary)
@@ -114,7 +114,7 @@ def record_merge(t,commit):
     with transaction() as db:
         item=task(t,db)
         if item['status']=='DONE':
-            supersede_registration(db,item)
+            supersede_handoff(db,item,retain_done=True)
             event=one("SELECT evidence FROM task_events WHERE task=? AND status='DONE'",t,db=db)
             require(json.loads(event['evidence'])['commit']==commit,'已登记其他版本')
             return item

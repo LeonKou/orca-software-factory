@@ -37,6 +37,11 @@ def exercise(root, strategy):
                 (receipt['decision'],))
             assert changed.rowcount == 1
 
+    def decide(did):
+        with patch.object(decisions, 'terminal_context', return_value=dict(method='fixture')):
+            with patch('builtins.input', return_value='approve '+did), redirect_stdout(StringIO()):
+                return decisions.decide(did, 'approve', 30, '')['status']
+
     def act(operation, **extra):
         return operate(operation, dict(task=task_id, branch=branch, **extra))
 
@@ -378,7 +383,19 @@ def exercise(root, strategy):
         with patch.object(Path, 'rename', stop_between_files):
             refused(lambda: pipeline.handoff(task_id), 'second rename')
         assert not artifact.exists() and notes.read_bytes() == damaged[notes]
+        artifact.write_bytes(b'late owner sample 02')
+        publish = pipeline.publish_delivery_file
+        def stop_second_write(path, data):
+            if path == notes:
+                raise ValueError('second write')
+            publish(path, data)
+        with patch.object(pipeline, 'publish_delivery_file', stop_second_write):
+            refused(lambda: pipeline.handoff(task_id), 'second write')
+        assert artifact.read_bytes() == original_patch and not notes.exists()
+        notes.write_bytes(b'late owner notes')
         subprocess.check_output([live/'ai-org', 'handoff', task_id], text=True)
+        for path, expected in [(artifact, b'late owner sample 02'), (notes, b'late owner notes')]:
+            assert any(p.read_bytes() == expected for p in path.parent.glob('superseded-*/'+path.name))
     no_success()
     renewed = act('sync')
     copies = list(notes.parent.glob('recovery-*'))
@@ -431,7 +448,17 @@ def exercise(root, strategy):
     assert pipeline.verify(item)['result'] == 'PASS'
     assert not cached.exists()
     assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
-    approve(act('sync'))
+    old = act('sync')['decision']
+    assert act('sync')['decision'] == old
+    assert pipeline.verify(item)['result'] == 'PASS'
+    assert rows('SELECT status FROM decisions WHERE id=?', old)[0]['status'] == 'SUPERSEDED'
+    assert not (cached.parent/(old+'.json')).exists()
+    refused(lambda: decide(old), '决策已处理')
+    renewed = act('sync')
+    proof['checks'].append(999)
+    refused(lambda: decide(renewed['decision']), 'staleReview')
+    proof['checks'].pop()
+    assert decide(renewed['decision']) == 'APPROVED'
     synced = act('sync')
     assert synced['recordApproval']['decision'] != obsolete
     approve(synced['recordApproval'])
@@ -462,6 +489,13 @@ def exercise(root, strategy):
             refused(lambda: decisions.decide(obsolete, 'approve', 30, ''), 'staleReview')
     assert record_merge(task_id, commit)['status'] == 'DONE'
     assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
+    refused(lambda: decide(old), '决策已处理')
+    proof['checks'].append(1001)
+    after_done = act('sync')
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert act('sync') == after_done
+    assert decide(after_done['decision']) == 'APPROVED'
+    assert act('sync')['checks'] == proof
     git(source, 'commit', '--allow-empty', '-qm', 'Later')
     git(source, 'push', 'origin', 'trunk')
     assert act('sync')['synced'] == git(source, 'rev-parse', 'HEAD')

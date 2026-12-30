@@ -3,7 +3,7 @@ import re
 import time
 from pathlib import Path
 from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
-from decisions import request, protection, authorized, supersede_registration
+from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 
 EDGES={
@@ -45,7 +45,7 @@ def transition(db,t,new,actor,reason,evidence=None):
     release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
     require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
     if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED'):
-        supersede_registration(db,item)
+        supersede_handoff(db,item)
     now=time.time()
     db.execute('UPDATE tasks SET status=?,version=version+1,updated=?,reason=?,checkpoint=? WHERE id=?',(new,now,clean(reason),old,t))
     item=task(t,db)
