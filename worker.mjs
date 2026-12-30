@@ -72,7 +72,11 @@ function engine(base, request, onStage = () => {}) {
         output=output.slice(newline+1)
         try {
           const message=JSON.parse(line)
-          if (message.stage) onStage(message.stage)
+          if (message.stage) {
+            // A verified tool archive can take longer than one task on a slow connection.
+            if (request.action==='installTools' && message.stage==='installTools') timer.refresh()
+            onStage(message.stage)
+          }
           else result=message
         } catch { errors='invalidResponse' }
       }

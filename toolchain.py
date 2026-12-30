@@ -36,7 +36,7 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 
-def save(stream, target, maximum, expected=None):
+def save(stream, target, maximum, expected=None, progress=None):
     target.parent.mkdir(parents=True,exist_ok=True)
     digest=hashlib.sha256()
     with target.open('xb') as output:
@@ -45,20 +45,22 @@ def save(stream, target, maximum, expected=None):
                 raise ValueError('toolSize')
             digest.update(block)
             output.write(block)
+            if progress:
+                progress()
     if expected and digest.hexdigest()!=expected:
         raise ValueError('integrity:'+target.name)
     if target.name in EXECUTABLES:
         target.chmod(0o700)
 
 
-def download(stage, hashes):
+def download(stage, hashes, progress=None):
     opener=urllib.request.build_opener(ReleaseRedirect())
     for name,url,source,prefix,limit in SOURCES:
         archive=stage.parent/name
         try:
             request=urllib.request.Request(url,headers={'Accept':'application/octet-stream'})
             with opener.open(request,timeout=120) as response:
-                save(response,archive,limit*1024*1024,ARCHIVE_SHA256[name])
+                save(response,archive,limit*1024*1024,ARCHIVE_SHA256[name],progress)
         except OSError:
             raise ValueError('toolSource:'+name) from None
         if source is None:
@@ -107,7 +109,7 @@ def verify(folder, hashes, probe=False):
     return len(hashes)
 
 
-def install(base, hashes, source):
+def install(base, hashes, source, progress=None):
     folder=base/'verified-tools-v1'
     if folder.is_symlink():
         raise ValueError('unsafePath')
@@ -121,7 +123,7 @@ def install(base, hashes, source):
         stage=Path(temp)/'tools'
         stage.mkdir()
         if source=='official':
-            download(stage,hashes)
+            download(stage,hashes,progress)
         else:
             root=Path(source)
             if not root.is_absolute() or root.resolve()!=root or not root.is_dir():

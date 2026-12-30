@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import shutil
 import sqlite3
 import subprocess
@@ -389,7 +390,11 @@ def operate(root):
         prerequisites()
         check(os.access('/usr/bin/node',os.X_OK),'dependency:node')
         import toolchain
-        return {'count':toolchain.install(BASE,tool_hashes(),REQUEST['source'])}
+        def cancelled(signum,frame):
+            raise ValueError('toolSource:interrupted')
+        signal.signal(signal.SIGTERM,cancelled)
+        count=toolchain.install(BASE,tool_hashes(),REQUEST['source'],lambda:status('installTools'))
+        return {'count':count}
     if action=='bind':
         return bind(root,native_binding(root))
     if action=='opencode':
