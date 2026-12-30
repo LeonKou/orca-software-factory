@@ -1,0 +1,83 @@
+"""Verify an already existing Git merge. Never move refs or grant approval."""
+import json
+import re
+from core import digest, git, meta, one, project, read, require, task, transaction
+from decisions import authorized, request
+from scheduler.queueing import transition
+from orchestrator.pipeline import gates
+
+LANES = {
+    '待规划': ('BACKLOG','DISCOVERY','PLANNING','READY'),
+    '开发中': ('IN_PROGRESS','NEEDS_CHANGES'),
+    '验证中': ('CODE_REVIEW','VERIFYING'),
+    '等待审批': ('READY_FOR_HANDOFF','AWAITING_APPROVAL'),
+    '已合并': ('DONE',),
+}
+
+
+def phase(status):
+    return next((name for name,states in LANES.items() if status in states),'暂停、阻塞或取消')
+
+
+def binding(item,report,db):
+    t=item['id']
+    require(item['status']=='READY_FOR_HANDOFF' and report['result']=='PASS','需先通过交接门禁')
+    repo=project(item['project'],db)['root']
+    ref=git(repo,'symbolic-ref','HEAD')
+    require(ref.startswith('refs/heads/') and not ref.startswith('refs/heads/ai/'),'目标须为独立基线分支')
+    notes=meta(item['project'])/'releases'/t/item['head']/'notes.json'
+    evidence=one('SELECT a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
+    require(read(notes)['evidence']==report['evidence']==evidence['path'],'需重新生成当前交接清单')
+    review=one('SELECT instance,result FROM reviews WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
+    require(review['result']=='PASS' and report['review'].endswith('/'+review['instance']+'.json'),'审查记录已更新')
+    summary=digest([item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence])
+    return repo,'record-merge:'+ref,summary
+
+
+def git_proof(repo,item,commit):
+    require(git(repo,'rev-parse','HEAD')==commit,'目标分支未指向合并提交')
+    parents=git(repo,'show','-s','--format=%P',commit).split()
+    require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')
+    tree=git(repo,'rev-parse',commit+'^{tree}')
+    require(tree==git(repo,'rev-parse',item['head']+'^{tree}'),'合并树与验收版本不同')
+    return parents,tree
+
+
+def current_binding(item,db):
+    repo=project(item['project'],db)['root']
+    head=git(repo,'rev-parse','HEAD')
+    if head!=item['base']:
+        git_proof(repo,item,head)
+    report=gates(item['id'],merged=head,db=db)
+    return binding(item,report,db)
+
+
+def request_record(t):
+    with transaction() as db:
+        item=task(t,db)
+        _,target,summary=current_binding(item,db)
+        did=request(db,item['project'],t,'policy',target,summary,'仅登记外部已完成的合并事实，须提供双方父提交及已验收文件树。候选 '+item['head']+' 基线 '+item['base'])
+        return dict(decision=did,target=target,digest=summary)
+
+
+def record_merge(t,commit):
+    require(re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',commit),'需完整 Git 提交 ID')
+    with transaction() as db:
+        item=task(t,db)
+        if item['status']=='DONE':
+            event=one("SELECT evidence FROM task_events WHERE task=? AND status='DONE'",t,db=db)
+            require(json.loads(event['evidence'])['commit']==commit,'已登记其他版本')
+            return item
+        return transition(db,t,'DONE','release','核实主人批准及已有 Git 合并记录',commit)
+
+
+def merge_proof(db,item,commit):
+    t=item['id']
+    require(isinstance(commit,str) and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',commit),'需完整 Git 提交 ID')
+    report=gates(t,merged=commit,db=db)
+    repo,target,summary=binding(item,report,db)
+    require(authorized(db,item['project'],t,'policy',target,summary),'需匹配的主人限时批准')
+    decision=one("SELECT id,resolved,expires FROM decisions WHERE project=? AND task=? AND operation='policy' AND target=? AND digest=? AND status='APPROVED' AND approved_by='Human Owner' AND conditions='' ORDER BY expires DESC LIMIT 1",item['project'],t,target,summary,db=db)
+    parents,tree=git_proof(repo,item,commit)
+    proof=dict(commit=commit,parents=parents,tree=tree,decision=decision,target=target,digest=summary,evidence=report['evidence'])
+    return proof

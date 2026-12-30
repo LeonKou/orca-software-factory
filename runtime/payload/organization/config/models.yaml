@@ -1,0 +1,18 @@
+{
+  "provider": "codex exec",
+  "model": "inherit",
+  "cost": null,
+  "effort": {
+    "GENERAL": "low",
+    "FAST": "low",
+    "REASONING_HIGH": "high",
+    "REVIEW": "medium",
+    "CODING": "medium",
+    "VISION": "medium"
+  },
+  "vision": "unverified",
+  "tools_first": [
+    "verifier",
+    "release"
+  ]
+}

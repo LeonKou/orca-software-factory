@@ -1,0 +1,13 @@
+{
+  "python-cli": {
+    "driver": "cli.py",
+    "stack": "python-cli",
+    "isolation": "bwrap",
+    "assertions": [
+      "positive",
+      "negative",
+      "persist",
+      "regression"
+    ]
+  }
+}

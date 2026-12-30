@@ -1,0 +1,60 @@
+{
+  "type": "object",
+  "required": [
+    "message_id",
+    "correlation_id",
+    "project_id",
+    "task_id",
+    "from",
+    "to",
+    "type",
+    "priority",
+    "payload",
+    "artifacts",
+    "expected_output",
+    "deadline",
+    "timestamp",
+    "version"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "TASK_ASSIGN",
+        "TASK_ACCEPT",
+        "TASK_REJECT",
+        "TASK_PROGRESS",
+        "TASK_COMPLETE",
+        "TASK_BLOCKED",
+        "REVIEW_REQUEST",
+        "REVIEW_RESULT",
+        "VERIFY_REQUEST",
+        "VERIFY_RESULT",
+        "CHANGE_REQUEST",
+        "DECISION_REQUEST",
+        "DECISION_RESULT",
+        "LESSON_CREATED",
+        "EVOLUTION_PROPOSAL",
+        "BUDGET_WARNING",
+        "SYSTEM_STOP"
+      ]
+    },
+    "version": {
+      "type": "integer"
+    }
+  },
+  "example": {
+    "message_id": "",
+    "correlation_id": "",
+    "project_id": "",
+    "task_id": "",
+    "from": "",
+    "to": "",
+    "type": "",
+    "priority": "",
+    "payload": {},
+    "artifacts": [],
+    "expected_output": {},
+    "deadline": null,
+    "timestamp": ""
+  }
+}

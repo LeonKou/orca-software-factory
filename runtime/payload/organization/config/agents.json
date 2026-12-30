@@ -1,0 +1,133 @@
+{
+  "commander": {
+    "name": "AI 研发总负责人",
+    "skills": [
+      "org-init",
+      "org-doctor",
+      "org-status",
+      "agents",
+      "skills",
+      "budget",
+      "stop",
+      "resume",
+      "intent",
+      "dispatch",
+      "autopilot",
+      "night-shift",
+      "morning-report",
+      "daily-report",
+      "weekly-report"
+    ],
+    "model": "REASONING_HIGH"
+  },
+  "portfolio": {
+    "name": "项目群经理",
+    "skills": [
+      "project-new",
+      "project-register",
+      "project-takeover",
+      "project-switch",
+      "project-status",
+      "project-audit",
+      "project-pause",
+      "project-archive",
+      "portfolio"
+    ],
+    "model": "GENERAL"
+  },
+  "secretary": {
+    "name": "决策秘书",
+    "skills": [
+      "decisions",
+      "approve",
+      "reject"
+    ],
+    "model": "FAST"
+  },
+  "product": {
+    "name": "产品经理",
+    "skills": [
+      "product",
+      "feature-map"
+    ],
+    "model": "GENERAL"
+  },
+  "architect": {
+    "name": "系统架构师",
+    "skills": [
+      "how",
+      "design",
+      "impact",
+      "plan",
+      "breakdown"
+    ],
+    "model": "REASONING_HIGH"
+  },
+  "research": {
+    "name": "技术研究员",
+    "skills": [
+      "research"
+    ],
+    "model": "GENERAL"
+  },
+  "builder": {
+    "name": "软件开发工程师",
+    "skills": [
+      "build",
+      "fix",
+      "refactor",
+      "integrate"
+    ],
+    "model": "CODING"
+  },
+  "reviewer": {
+    "name": "独立代码审查员",
+    "skills": [
+      "review",
+      "critique"
+    ],
+    "model": "REVIEW"
+  },
+  "verifier": {
+    "name": "独立功能验证工程师",
+    "skills": [
+      "test",
+      "verify",
+      "regression",
+      "explore",
+      "prove"
+    ],
+    "model": "GENERAL"
+  },
+  "release": {
+    "name": "版本与交付工程师",
+    "skills": [
+      "gate",
+      "handoff",
+      "release",
+      "rollback"
+    ],
+    "model": "FAST"
+  },
+  "learning": {
+    "name": "知识工程师",
+    "skills": [
+      "reflect",
+      "learn",
+      "meditate",
+      "patterns",
+      "assets"
+    ],
+    "model": "GENERAL"
+  },
+  "evolution": {
+    "name": "组织进化工程师",
+    "skills": [
+      "evolve",
+      "experiment",
+      "benchmark",
+      "upgrade"
+    ],
+    "model": "REASONING_HIGH"
+  }
+}

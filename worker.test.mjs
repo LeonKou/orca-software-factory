@@ -2,11 +2,73 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import * as main from './worker.mjs'
 
-test('starts with sample data and no filesystem setting', async () => {
+test('refuses an uninstalled profile, separates host-owned data and detects unsupported hosts', () => {
+  const profile = tmpdir()
+  const key = 'local.software-factory'
+  const path = join(profile,'plugins',key,'a'.repeat(64))
+  const linux = main.hostLayout(path,profile,'linux','x64')
+  assert.equal(linux.base,join(profile,'plugins-data',key,'factory'))
+  assert.equal(linux.supported,true)
+  for(const system of ['win32','darwin'])assert.equal(main.hostLayout(path,profile,system,'x64').supported,false)
+  assert.equal(main.hostLayout(path,profile,'linux','arm64').supported,false)
+  assert.equal(main.hostLayout(join(profile,'workspace'),profile).blocked,'profile')
+  assert.equal(main.hostLayout(path,undefined).blocked,'profile')
+})
+
+test('requires confirmation and persists only a supported locale', async () => {
+  const worker = await mountWorker(main, {host:mockHost({settings:{factoryRoot:''}})})
+  try {
+    assert.equal(await worker.request('factory.preference',{}),'en')
+    await worker.request('factory.language',{language:'ko'})
+    assert.equal(await worker.request('factory.preference',{}),'ko')
+    await assert.rejects(worker.request('factory.language',{language:'bogus'}))
+    await assert.rejects(worker.request('factory.action',{action:'install'}))
+    for (const action of ['example','exercise','resetLab']) {
+      await assert.rejects(worker.request('factory.action',{action,confirmed:true}), /unknown/)
+    }
+    await assert.rejects(worker.request('factory.action',{action:'dispatch',confirmed:true,task:'BAD'}))
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('initializes from shipped files in an empty data directory without fetching tools', async () => {
+  if (process.platform !== 'linux' || process.arch !== 'x64') return
+  const temporary = await mkdtemp(join(tmpdir(),'factory-cold-'))
+  const base = join(temporary,'plugins-data','local.software-factory','factory')
+  const engine = fileURLToPath(new URL('./engine.py',import.meta.url))
+  const invoke = action => {
+    const output = execFileSync('/usr/bin/python3',['-I','-B',engine,base],{
+      cwd:base,encoding:'utf8',input:JSON.stringify({action}),
+      env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TMPDIR:base,HOME:temporary}
+    })
+    return JSON.parse(output.trim().split('\n').at(-1)).result
+  }
+  try {
+    await mkdir(base,{recursive:true,mode:0o700})
+    const first=invoke('install')
+    assert.equal(first.health,'PASS')
+    assert.deepEqual([first.roles,first.changed,first.commands,first.workflows,first.tools],[12,12,59,15,0])
+    const empty = invoke('board')
+    assert.deepEqual(empty.tasks,[])
+    assert.deepEqual(empty.projects,[])
+    assert.deepEqual(empty.events,[])
+    assert.equal(empty.registered,0)
+    assert.equal(empty.backend,null)
+    assert.equal(invoke('install').changed,0)
+    assert.equal(invoke('board').registered,0)
+  } finally {
+    await rm(temporary,{recursive:true,force:true})
+  }
+})
+
+test('reports a missing snapshot with no filesystem setting', async () => {
   const worker = await mountWorker(main, { host: mockHost({ settings:{factoryRoot:''} }) })
-  assert.deepEqual(await worker.request('factory.read', {}), { sample:true })
+  assert.deepEqual(await worker.request('factory.read', {}), { disconnected:true })
   await worker.deactivate()
 })
 

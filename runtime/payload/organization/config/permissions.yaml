@@ -1,0 +1,30 @@
+{
+  "approval": [
+    "production",
+    "auth",
+    "permissions",
+    "payment",
+    "sensitive",
+    "migration",
+    "external",
+    "cost",
+    "dependency",
+    "policy",
+    "upgrade",
+    "publish",
+    "night",
+    "asset"
+  ],
+  "denied_paths": [
+    ".git",
+    ".env",
+    ".github",
+    ".codex",
+    "organization",
+    "node_modules",
+    "secrets"
+  ],
+  "isolation": "bwrap",
+  "owner": "Human Owner",
+  "remote_enabled": false
+}

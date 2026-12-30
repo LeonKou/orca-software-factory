@@ -1,0 +1,17 @@
+{
+  "new": "WF-01",
+  "takeover": "WF-02",
+  "feature": "WF-03",
+  "bug": "WF-04",
+  "refactor": "WF-05",
+  "ui": "WF-06",
+  "api": "WF-07",
+  "research": "WF-08",
+  "audit": "WF-09",
+  "night": "WF-10",
+  "reflect": "WF-11",
+  "evolve": "WF-12",
+  "asset": "WF-13",
+  "decision": "WF-14",
+  "recover": "WF-15"
+}

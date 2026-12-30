@@ -1,0 +1,22 @@
+{
+  "id": "reviewer",
+  "model": "REVIEW",
+  "allowed": [
+    "packet.read",
+    "response.write"
+  ],
+  "read_scope": "current project + approved common context",
+  "write_scope": "role response only",
+  "forbidden": [
+    "direct shell",
+    "publish",
+    "approve",
+    "other project",
+    "modify policy"
+  ],
+  "skill": "factory-reviewer",
+  "on_demand": [
+    "review",
+    "critique"
+  ]
+}

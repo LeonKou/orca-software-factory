@@ -1,0 +1,8 @@
+{
+  "id": "ai-org",
+  "mode": "B+C",
+  "language": "en",
+  "entry": "commander",
+  "timezone": "Asia/Shanghai",
+  "storage": "data/org.db"
+}

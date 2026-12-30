@@ -1,0 +1,200 @@
+#!/usr/bin/python3 -B
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BASE=Path(__file__).resolve().parent
+import fcntl
+if BASE.name!='live' or not (BASE.parent/'.factory-site').is_file():
+    sys.exit('BLOCKED: run through deployed live/ai-org')
+lock=(BASE.parent/'.deploy.lock').open('a')
+fcntl.flock(lock,fcntl.LOCK_SH)
+sys.path[:0]=[str(BASE/'organization/runtime'),str(BASE/'scripts')]
+from core import (ROOT, ORG, Refused, audit, audit_project, clean, config, context, digest, encode, meta,
+                  one, project, read, register, require, rows, save, task, transaction, uid)
+from adapters.codex import invoke
+from capabilities import role_skill, self_test
+from scheduler.queueing import enqueue, recover
+from orchestrator.pipeline import gates, handoff, review, run, verify
+from decisions import decide
+from orchestrator.closure import phase, record_merge, request_record
+from operations import advance, control, eligible, night_request, route, shift
+from reporting import dashboard, metrics, portfolio, project_budget, project_status, report, status
+from learning import evolve, experiment, index, learn, version_change
+from foundation import initialize
+
+ANALYSIS='intent product how research critique design impact plan breakdown'.split()
+SKILLS=config('skills.json')
+USAGE={name:'' for name in SKILLS}
+for group,usage in [
+    ('project-new project-takeover project-switch project-status project-audit project-pause project-archive project-resume context feature-map meditate','PROJECT'),
+    ('project-register','PROJECT ABSOLUTE_PATH'),(' '.join(ANALYSIS),'PROJECT GOAL'),
+    ('build fix refactor test integrate review verify regression explore prove gate handoff release reflect task pause cancel night-request','TASK'),
+    ('merge-request','TASK'),('record-merge','TASK COMMIT'),
+    ('budget decisions','[PROJECT]'),('dispatch','[TASK]'),('resume','[TASK]'),('approve reject defer','DECISION [MINUTES] [CONDITIONS]'),
+    ('rollback','TASK'),('autopilot night-shift','[--preview]'),('learn','TASK PROBLEM REMEDY EVENT_ID'),
+    ('experiment','PROPOSAL'),('upgrade version-rollback','VERSION'),('enqueue','CONTRACT.json'),
+    ('agent','ROLE PROJECT GOAL'),('workflow','PROJECT TYPE SUBJECT'),('advance block','FLOW ARTIFACT_OR_REASON'),
+    ('workflows dashboard recover metrics evolution-report phases capability-test','')]:
+    for name in group.split():
+        USAGE[name]=usage
+
+
+def manual(name):
+    require(name in USAGE,'未知命令')
+    row=SKILLS.get(name,{})
+    return dict(name=name,usage='./ai-org '+name+' '+USAGE[name],role=row.get('role','commander'),purpose=row.get('purpose',name),
+                trigger='显式 CLI 调用',inputs=USAGE[name] or '当前组织状态',preconditions='本机项目已授权，目标存在，状态与预算有效',
+                steps=['检查参数和当前记录','按角色路由到 '+name,'读取 JSON 结果并核对项目及证据'],permissions='当前项目与本地角色策略，受保护操作需人工确认',
+                output='JSON 对象、数组或工件路径',success='退出 0 且业务结果可用，模型输出仍需门禁',failure='非零或 BLOCKED，检查任务事件及失败证据',
+                applicable='管理与规划适用已注册项目，执行受信 Python 单文件 CLI 或独立离线 HTML')
+
+
+def synopsis():
+    return [manual(name)['usage'] for name in USAGE]
+
+
+def project_action(cmd,p):
+    info=project(p)
+    if cmd=='project-status':
+        return project_status(p)
+    if cmd=='project-audit':
+        return audit_project(p)
+    if cmd=='project-takeover':
+        scan=audit_project(p)
+        return dict(scan=scan,workflow=route(p,'takeover','只读基线，需核实业务、依赖及受信验证驱动'))
+    with transaction() as db:
+        if cmd=='project-switch':
+            db.execute('UPDATE organizations SET current_project=?',(p,))
+        else:
+            state={'project-pause':'PAUSED','project-archive':'ARCHIVED','project-resume':'ACTIVE'}[cmd]
+            require(not rows('SELECT 1 FROM task_locks WHERE project=?',p,db=db),'请先暂停当前任务')
+            require(info['status']!='ARCHIVED','已归档项目须重新核实')
+            if state=='ACTIVE' and info['status']=='REGISTERED':
+                require((meta(p)/'context/discovery.json').exists(),'先执行 project-takeover')
+            db.execute('UPDATE projects SET status=? WHERE id=?',(state,p))
+        audit(db,'portfolio',cmd,p)
+    return project_action('project-status',p)
+
+
+def analyze(cmd,p,goal,role=None):
+    packet=context(p)
+    packet['inventory']=audit_project(p)
+    role=role or SKILLS[cmd]['role']
+    if cmd=='intent':
+        packet['routes']=config('routing.yaml')
+    prompt=SKILLS.get(cmd,{}).get('purpose','按职责评估。')+' 用户目标 '+goal+'。仅依据已提供事实，列出依据、边界、可执行步骤和可测验收标准。'
+    result=invoke(role,p,prompt,packet)
+    return dict(result,path=save(meta(p)/'plans'/(result['instance']+'.md'),result['result']))
+
+
+def execute(cmd,args):
+    if cmd not in USAGE:
+        raise Refused('Unknown command')
+    if cmd in SKILLS:
+        role_skill(SKILLS[cmd]['role'],cmd)
+    if args==['--help']:
+        return manual(cmd)
+    usage=USAGE[cmd]
+    minimum=len(usage.split('[')[0].split())
+    require(minimum<=len(args)<=len(usage.split()),manual(cmd)['usage'])
+    first=args[0] if args else None
+    if cmd in ('dispatch','build','fix','refactor','review','verify','test','integrate','regression','explore','release','handoff'):
+        from adapters.bridge import BINDING, probe
+        if BINDING.exists():
+            cfg=read(BINDING)
+            if cfg['platform']=='orca':
+                probe(cfg)
+                if cfg.get('executor')=='native' and cmd in ('dispatch','build','fix','refactor','review'):
+                    import re
+                    require(re.fullmatch('run_[a-zA-Z0-9_-]+',os.environ.get('FACTORY_ORCA_RUN','')),'需要 FACTORY_ORCA_RUN')
+    if cmd=='capability-test':
+        from adapters.bridge import BINDING, probe
+        result=self_test()
+        if BINDING.exists():
+            probe(read(BINDING))
+        return result
+    if cmd=='org-init':
+        return initialize()
+    if cmd=='org-doctor':
+        return dict(database=one('PRAGMA integrity_check'),roles=len(rows('SELECT id FROM agents')),capabilities=read(ROOT/'data/probe.json'),expired=rows('SELECT task FROM task_locks WHERE expires<=?',time.time()),gates=[gates(x['id']) for x in rows("SELECT id FROM tasks WHERE status='READY_FOR_HANDOFF'")])
+    if cmd=='org-status': return status()
+    if cmd=='agents': return dict(roles=config('agents.json'),native=read(ROOT/'reports/organization/native.json'),instances=rows('SELECT * FROM agent_instances ORDER BY started DESC'))
+    if cmd=='skills': return [manual(name) for name in SKILLS]
+    if cmd=='budget' and first is not None: return project_budget(first)
+    if cmd=='budget': return dict(limits=config('budgets.yaml'),usage=metrics(),by_task=rows('SELECT task,count(*) calls,sum(tokens) tokens FROM agent_instances GROUP BY task'))
+    if cmd in ('stop','resume','pause','cancel'): return control(cmd,first)
+    if cmd=='recover': return recover()
+    if cmd=='project-new': return register(first)
+    if cmd=='project-register': return register(*args)
+    if cmd.startswith('project-'): return project_action(cmd,first)
+    if cmd=='portfolio': return portfolio()
+    if cmd=='context': return context(first)
+    if cmd=='agent': return analyze(cmd,args[1],args[2],first)
+    if cmd in ANALYSIS: return analyze(cmd,*args)
+    if cmd=='workflow': return route(*args)
+    if cmd=='workflows': return dict(routes=config('routing.yaml'),runs=rows('SELECT * FROM flows'))
+    if cmd in ('advance','block'): return advance(*args,error=cmd=='block')
+    if cmd=='enqueue': return enqueue(read(Path(first)))
+    if cmd=='merge-request': return request_record(first)
+    if cmd=='record-merge': return record_merge(*args)
+    if cmd=='task':
+        item=task(first)
+        events=rows('SELECT * FROM task_events WHERE task=? ORDER BY version',first)
+        return dict(task=item,phase=phase(item['status']),events=[dict(x,phase=phase(x['status'])) for x in events])
+    if cmd in ('build','fix','refactor','dispatch'):
+        if not first:
+            queue=eligible()
+            require(queue,'无符合条件的任务')
+            first=queue[0]
+        item=task(first)
+        if cmd in ('fix','refactor'):
+            require(json.loads(item['contract'])['type']=={'fix':'bug','refactor':'refactor'}[cmd],'合同类型不匹配')
+        return run(first)
+    if cmd in ('test','verify','regression','explore','integrate'): return verify(task(first),cmd=='explore')
+    if cmd=='review': return review(task(first))
+    if cmd=='feature-map': return (meta(first)/'verification/INDEX.md').read_text()
+    if cmd=='prove': return rows('SELECT e.id,e.result,e.revision,a.path,a.digest FROM evidence e JOIN artifacts a ON e.artifact=a.id WHERE e.task=?',first)
+    if cmd=='gate': return gates(first)
+    if cmd in ('handoff','release'): return dict(local_package=handoff(first),remote=False)
+    if cmd=='rollback': return dict(task=first,retain=task(first)['base'],discard_candidate=task(first)['head'],scope='回退计划，未执行分支变更')
+    if cmd=='decisions' and first is not None:
+        project(first)
+        return rows('SELECT * FROM decisions WHERE project=? ORDER BY level DESC,created DESC',first)
+    if cmd=='decisions': return rows('SELECT * FROM decisions ORDER BY level DESC,created DESC')
+    if cmd in ('approve','reject','defer'): return decide(first,cmd,int(args[1]) if len(args)>1 else 30,args[2] if len(args)>2 else '')
+    if cmd=='night-request': return night_request(first)
+    if cmd in ('autopilot','night-shift'):
+        require(first in (None,'--preview'),'只接受 --preview')
+        return shift(cmd=='night-shift',bool(first))
+    if cmd.endswith('-report'): return report(cmd)
+    if cmd=='reflect': return dict(task=task(first),attempts=rows('SELECT * FROM task_attempts WHERE task=?',first),reviews=rows('SELECT * FROM reviews WHERE task=?',first),evidence=execute('prove',args))
+    if cmd=='learn': return learn(*args[:3],int(args[3]))
+    if cmd=='meditate': return index(first)
+    if cmd=='patterns': return dict(principles=(ROOT/'brain/principles/CORE.md').read_text(),patterns=rows("SELECT data FROM assets WHERE state='ACTIVE'"))
+    if cmd=='assets': return dict(assets=rows('SELECT * FROM assets'),adoptions=rows('SELECT * FROM adoptions'))
+    if cmd=='evolve': return evolve()
+    if cmd=='experiment': return experiment(first)
+    if cmd=='benchmark': return rows('SELECT * FROM experiments ORDER BY at DESC')
+    if cmd in ('upgrade','version-rollback'): return version_change(first,cmd=='version-rollback')
+    if cmd=='metrics': return metrics()
+    if cmd=='dashboard': return dashboard()
+    if cmd=='phases': return rows('SELECT * FROM bootstrap')
+    raise Refused('未配置')
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    try:
+        args=sys.argv[1:] or ['org-status']
+        output=synopsis() if args==['--help'] else execute(args[0].lstrip('/'),args[1:])
+        print(json.dumps(output,ensure_ascii=False,indent=2))
+        if args[0].lstrip('/')!='block' and isinstance(output,dict) and (output.get('result') in ('BLOCKED','FAIL','NEEDS_HUMAN') or output.get('status') in ('BLOCKED','FAILED','NEEDS_CHANGES')):
+            sys.exit(2)
+    except (Refused,ValueError,KeyError,TypeError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
+        print(encode(dict(status='BLOCKED',reason=str(exc)[:400])),file=sys.stderr)
+        sys.exit(2)
