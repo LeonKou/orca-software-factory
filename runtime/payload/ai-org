@@ -38,7 +38,7 @@ for group,usage in [
     ('budget decisions','[PROJECT]'),('dispatch','[TASK]'),('resume','[TASK]'),('approve reject defer','DECISION [MINUTES] [CONDITIONS]'),
     ('rollback','TASK'),('autopilot night-shift','[--preview]'),('learn','TASK PROBLEM REMEDY EVENT_ID'),
     ('experiment','PROPOSAL'),('upgrade version-rollback','VERSION'),('enqueue','CONTRACT.json'),
-    ('agent','ROLE PROJECT GOAL'),('workflow','PROJECT TYPE SUBJECT'),('advance block','FLOW ARTIFACT_OR_REASON'),
+    ('ade library','OP'),('capability-report',''),('agent','ROLE PROJECT GOAL'),('workflow','PROJECT TYPE SUBJECT'),('advance block','FLOW ARTIFACT_OR_REASON'),
     ('workflows dashboard recover metrics evolution-report phases capability-test','')]:
     for name in group.split():
         USAGE[name]=usage
@@ -88,7 +88,7 @@ def analyze(cmd,p,goal,role=None):
     if cmd=='intent':
         packet['routes']=config('routing.yaml')
     prompt=SKILLS.get(cmd,{}).get('purpose','按职责评估。')+' 用户目标 '+goal+'。仅依据已提供事实，列出依据、边界、可执行步骤和可测验收标准。'
-    result=invoke(role,p,prompt,packet)
+    result=invoke(role,p,prompt,packet,user_goal=goal)
     return dict(result,path=save(meta(p)/'plans'/(result['instance']+'.md'),result['result']))
 
 
@@ -112,6 +112,17 @@ def execute(cmd,args):
                 if cfg.get('executor')=='native' and cmd in ('dispatch','build','fix','refactor','review'):
                     import re
                     require(re.fullmatch('run_[a-zA-Z0-9_-]+',os.environ.get('FACTORY_ORCA_RUN','')),'需要 FACTORY_ORCA_RUN')
+    if cmd=='capability-report':
+        from capabilities import report as capability_report
+        return capability_report()
+    if cmd in ('ade','library'):
+        if cmd=='ade':
+            from lifecycle import operate
+        else:
+            from library import operate
+        params=json.loads(sys.stdin.read(65537) or '{}')
+        require(isinstance(params,dict) and len(encode(params))<=65536,'contract')
+        return operate(first,params)
     if cmd=='capability-test':
         from adapters.bridge import BINDING, probe
         result=self_test()

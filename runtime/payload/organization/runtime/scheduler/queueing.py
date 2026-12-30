@@ -2,7 +2,7 @@ import json
 import re
 import time
 from pathlib import Path
-from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
+from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
 from decisions import request, protection, authorized
 from gates import web
 
@@ -11,7 +11,7 @@ EDGES={
     'READY':['IN_PROGRESS'], 'IN_PROGRESS':['CODE_REVIEW','NEEDS_CHANGES'],
     'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
-    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
 ACTIVE=('IN_PROGRESS','CODE_REVIEW','VERIFYING')
 
@@ -37,12 +37,13 @@ def message(db,item,kind,actor,to,payload,mid=None):
 def transition(db,t,new,actor,reason,evidence=None):
     item=task(t,db)
     old=item['status']
-    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','DONE',new)
+    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED','DONE',new)
     closure=old=='READY_FOR_HANDOFF' and new=='DONE' and actor=='release'
     if closure:
         from orchestrator.closure import merge_proof
         evidence=merge_proof(db,item,evidence)
-    require(new in EDGES[old] or exceptional or closure,f'禁止跳转 {old} → {new}')
+    release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
+    require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
     now=time.time()
     db.execute('UPDATE tasks SET status=?,version=version+1,updated=?,reason=?,checkpoint=? WHERE id=?',(new,now,clean(reason),old,t))
     item=task(t,db)
@@ -104,6 +105,12 @@ def enqueue(c):
         root=Path(info['root'])
         require(git(root,'rev-parse','--show-toplevel')==str(root),'执行需已注册的 Git 根')
         base=git(root,'rev-parse','HEAD')
+        if root==ROOT/'examples'/p:
+            origin=git(root,'config','--local','--default','','--get','factory.source')
+            if origin:
+                branch=git(root,'branch','--show-current')
+                require(Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
+                        and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
         db.execute("INSERT INTO tasks(id,project,contract,status,priority,risk,base,created,updated) VALUES(?,?,?,'BACKLOG',?,?,?,?,?)",(t,p,encode(c),c['priority'],c['risk'],base,now,now))
@@ -197,6 +204,14 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
 
 def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
     item=task(t,db)
+    if item['status'] in ('READY_FOR_HANDOFF','MERGE_BLOCKED'):
+        state=managed_state(item,db)
+        if state.get('merged') or state.get('recovery'):
+            if item['status']=='MERGE_BLOCKED':
+                audit(db,actor,'merge.recheck.failed',item['project'],t,dict(reason=reason,evidence=evidence))
+                return item
+            db.execute("UPDATE decisions SET status='SUPERSEDED' WHERE task=? AND target LIKE 'record-merge:%' AND status IN ('PENDING','DEFERRED')",(t,))
+            return transition(db,t,'MERGE_BLOCKED',actor,reason,evidence)
     limit=json.loads(item['contract'])['budget']['max_attempts']
     state='PAUSED' if pause else 'BLOCKED' if item['attempt']>=limit else 'NEEDS_CHANGES'
     result=transition(db,t,state,actor,reason,evidence)

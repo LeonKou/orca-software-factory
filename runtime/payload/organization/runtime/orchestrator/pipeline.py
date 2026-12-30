@@ -5,8 +5,8 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from core import (ROOT, ORG, Refused, artifact, audit, clean, config, digest, encode,
-                  git, inside, meta, one, project, read, require, rows, save, task, transaction, uid)
+from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, digest, encode,
+                  git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
 from scheduler.queueing import (approved, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
 from gates.driver import identity, verify_code
@@ -15,6 +15,7 @@ from gates import web
 
 LOADED_DRIVER = identity()
 LOADED_WEB = web.identity()
+RECHECK = ('READY_FOR_HANDOFF','MERGE_BLOCKED')
 
 
 def location(item):
@@ -35,8 +36,17 @@ def scope(item,merged=None):
     repo = project(item['project'])['root']
     require(workspace.resolve()==workspace and git(workspace,'rev-parse','--show-toplevel')==str(workspace),'工作区不符')
     require(git(workspace,'branch','--show-current')==branch(item),'分支不符')
-    require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'rev-parse','HEAD^')==item['base'],'版本不符')
-    require(git(repo,'rev-parse','HEAD')==(merged or item['base']) and not git(repo,'status','--porcelain'),'项目基线变化')
+    require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'show','-s','--format=%P','HEAD')==item['base'],'版本不符')
+    head=git(repo,'rev-parse','HEAD')
+    if not merged and head!=item['base'] and item['status'] in RECHECK:
+        state=managed_state(item)
+        observed=state.get('merged') or state.get('recovery',{}).get('merge',{})
+        require(state.get('candidate')==item['head'] and observed.get('commit')==head and
+                git(repo,'symbolic-ref','HEAD')=='refs/heads/'+state['default'] and
+                git(repo,'show','-s','--format=%P',head).split()==observed['parents'] and
+                git(repo,'rev-parse',head+'^{tree}')==observed['tree']==git(workspace,'rev-parse','HEAD^{tree}'),'mergeMissing')
+        merged=head
+    require(head==(merged or item['base']) and not git(repo,'status','--porcelain'),'项目基线变化')
     require(not git(workspace,'status','--porcelain','--ignored'),'工作区包含未验证修改')
     require(git(workspace,'diff','--name-only',item['base'],'HEAD').splitlines()==c['allowed_paths'],'变更越界或为空')
     added,removed,_ = git(workspace,'diff','--numstat',item['base'],'HEAD').split(chr(9))
@@ -55,7 +65,8 @@ def build(item):
     git(repo,'worktree','add','-q','-b',branch(item),str(workspace),item['base'])
     target = source(item)
     previous=rows("SELECT reason,evidence FROM task_events WHERE task=? AND status='NEEDS_CHANGES' ORDER BY version DESC LIMIT 1",t)
-    packet = dict(contract=c,base=target.read_text() if target.exists() else '',previous=previous)
+    packet = dict(project_baseline=context(p)['baseline'],base_revision=item['base'],contract=c,
+                  base=target.read_text() if target.exists() else '',previous=previous)
     if item['attempt']>1:
         previous = dict(item,attempt=item['attempt']-1)
         if source(previous).is_file():
@@ -63,7 +74,7 @@ def build(item):
         packet['verification']=rows("SELECT id,json_extract(details,'$.error') AS error FROM evidence WHERE task=? AND result='FAIL' ORDER BY at DESC LIMIT 1",t)
         packet['failures']=rows('SELECT findings FROM reviews WHERE task=? ORDER BY at DESC LIMIT 1',t)
     language='离线自包含 HTML（内联 CSS 和 JavaScript，禁外部资源）' if c['verification_profile']==web.PROFILE else 'Python 3.9 标准库'
-    result = invoke('builder',p,'交付完整 '+language+' 单文件源码，直接输出源码，勿使用 Markdown 或说明。遵守合同与预算，清晰可读，避免行尾空白。',packet,t)
+    result = invoke('builder',p,'交付完整 '+language+' 单文件源码，直接输出源码，勿使用 Markdown 或说明。遵守合同与预算，清晰可读，避免行尾空白。',packet,t,user_goal=packet['contract']['goal'])
     code = result['result'].strip()
     if code.startswith(chr(96)*3):
         code=code.split(chr(10),1)[1].rsplit(chr(96)*3,1)[0]
@@ -83,9 +94,10 @@ def review(item):
     execution_guard(item)
     path=scope(item)
     t,p=item['id'],item['project']
-    packet=dict(contract=json.loads(item['contract']),revision=item['head'],source=path.read_text(),
+    packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),
+                base_revision=item['base'],revision=item['head'],source=path.read_text(),
                 diff=git(location(item),'diff',item['base'],'HEAD'),principles=(ROOT/'brain/principles/CORE.md').read_text())
-    answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t)
+    answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t,user_goal=packet['contract']['goal'])
     data=structured(answer)
     require(data['result'] in ('PASS','FAIL','NEEDS_HUMAN') and isinstance(data['findings'],list),'审查响应无效')
     for f in data['findings']:
@@ -97,12 +109,14 @@ def review(item):
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
-        if current['status']=='READY_FOR_HANDOFF' and data['result']!='PASS':
+        if current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
+    if data['result']=='PASS' and current['status'] in RECHECK:
+        handoff(t,recheck=True)
     return data
 
 
-def verify(item,explore=False):
+def verify(item,explore=False,*,delivery_guard=None):
     execution_guard(item)
     path=scope(item)
     t,p=item['id'],item['project']
@@ -133,14 +147,14 @@ def verify(item,explore=False):
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
-        if current['status']=='READY_FOR_HANDOFF' and result['result']!='PASS':
+        if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
-    if ui and result['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
-        handoff(t)
+    if result['result']=='PASS' and current['status'] in RECHECK:
+        handoff(t,recheck=True,delivery_guard=delivery_guard)
     return dict(id=eid,**result)
 
 
-def gates(t,merged=None,db=None):
+def gates(t,merged=None,db=None,*,rebuild=False):
     item=task(t,db)
     c=json.loads(item['contract'])
     checks={str(i):'BLOCKED' for i in range(1,10)}
@@ -151,14 +165,17 @@ def gates(t,merged=None,db=None):
         path=scope(item,merged)
         checks['2']=checks['3']='PASS'
         key=(t,item['attempt'],item['head'])
-        r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC LIMIT 1',*key)
-        builder=one("SELECT thread FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t)
+        r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC,r.rowid DESC LIMIT 1',*key,db=db)
+        builder=one("SELECT thread FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t,db=db)
         require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
         require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
-        require(digest(ROOT/r['path'])==one('SELECT digest FROM artifacts WHERE path=?',r['path'])['digest'],'审查工件变化')
+        require(digest(ROOT/r['path'])==one('SELECT digest FROM artifacts WHERE path=?',r['path'],db=db)['digest'],'审查工件变化')
         checks['5']='PASS'
-        ev=one('SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC LIMIT 1',*key)
+        ev=one('SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',*key,db=db)
         data=read(ROOT/ev['path'])
+        recovery=managed_state(item,db).get('recovery')
+        if recovery:
+            require(ev['id']!=recovery['previousEvidence'],'verificationRequired')
         require(ev['project']==item['project'] and ev['result']==data['result']=='PASS' and data['exit_code']==0,'验收失败')
         require(data==json.loads(ev['details']) and digest(ROOT/ev['path'])==ev['digest'] and ev['driver']==(web.identity() if c['verification_profile']==web.PROFILE else identity()),'证据或驱动变化')
         require(data['project_id']==item['project'] and data['task_id']==t and data['attempt_id']==item['attempt'] and data['artifact_path']==ev['path'],'证据归属不符')
@@ -173,10 +190,11 @@ def gates(t,merged=None,db=None):
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
         checks['8']='PASS'
-        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF'),'禁止交付当前状态')
-        if item['status']=='READY_FOR_HANDOFF':
+        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or (rebuild and item['status']=='MERGE_BLOCKED'),'禁止交付当前状态')
+        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
             folder=meta(item['project'])/'releases'/t/item['head']
             notes=read(folder/'notes.json')
+            require(notes['review']==r['path'] and notes['evidence']==ev['path'],'需重新生成当前交接清单')
             require(notes['revision']==item['head'] and notes['base']==item['base'] and notes['rollback'],'交接记录版本不一致')
             require(notes['patch']==digest(folder/'change.patch') and (folder/'change.patch').read_text()==git(location(item),'diff',item['base'],'HEAD')+chr(10),'交接补丁已变化')
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
@@ -187,15 +205,25 @@ def gates(t,merged=None,db=None):
     return report
 
 
-def handoff(t):
-    item=task(t)
-    report=gates(t)
-    require(report['result']=='PASS',report.get('reason','门禁阻断'))
-    folder=meta(item['project'])/'releases'/t/item['head']
-    save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
-    save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
-    require(gates(t)['result']=='PASS','交付版本变化')
-    return str(folder)
+def handoff(t,*,recheck=False,delivery_guard=None):
+    # Serialize regeneration with review/verification commits and final registration.
+    with transaction() as db:
+        item=task(t,db)
+        report=gates(t,db=db,rebuild=True)
+        if item['status']=='MERGE_BLOCKED':
+            if recheck and report['result']!='PASS':
+                return None  # Another failed check still needs its own passing result.
+            require(report['result']=='PASS',report.get('reason','门禁阻断'))
+            item=transition(db,t,'READY_FOR_HANDOFF','release','合并后复核通过，需补确认并重新登记')
+        require(report['result']=='PASS',report.get('reason','门禁阻断'))
+        folder=meta(item['project'])/'releases'/t/item['head']
+        require(folder.resolve()==folder,'projectPath')
+        if delivery_guard:
+            delivery_guard()
+        save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
+        save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
+        require(gates(t,db=db)['result']=='PASS','交付版本变化')
+        return str(folder)
 
 
 def run(t,night=False,cutoff=None):
