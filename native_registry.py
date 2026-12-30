@@ -63,7 +63,7 @@ def discover(root):
             elif path.exists():
                 check(path.is_file() and path.stat().st_nlink==1 and path.stat().st_size<1024*1024,'unsafePath')
                 sha=hashlib.sha256(path.read_bytes()).hexdigest()
-                matches[role]='exact' if sha==spec['sha256'] else 'legacy' if sha==spec.get('source_sha256') else 'conflict'
+                matches[role]='exact' if sha==spec['sha256'] else 'legacy' if sha in spec.get('previous',[]) else 'conflict'
             elif bot['name'] in (spec['skill'],roles[role]['name']):
                 matches[role]='missing'
         result.append(dict(id=bot['id'],name=bot['name'],home=str(home),matches=matches))

@@ -7,7 +7,7 @@ import snapshots from './snapshot.mjs'
 const pluginDir = dirname(fileURLToPath(import.meta.url))
 const lifecycle = new Set(['install','installTools','challenge','collectCheck','backup','upgrade','rollback'])
 const tasks = new Set(['dispatch','review','verify','explore','gate','handoff','merge-request','record-merge','pause','resumeTask','cancel'])
-const permitted = new Set([...lifecycle, ...tasks, 'workflow','advance','block','import','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
+const permitted = new Set([...lifecycle, ...tasks, 'ade','library','capability-report','workflow','advance','block','import','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
 const children = new Set()
 let closing = false
 
@@ -104,6 +104,7 @@ function checkedRequest(data) {
   const { action,task,project,contract,source,name,run,commit,mapping,executor,model,job,path,role,goal }=data
   if (tasks.has(action)) requireValue(/^[A-Za-z][A-Za-z0-9_-]{2,63}$/.test(task || ''),'taskId')
   if (action==='import') requireValue(/^[a-z][a-z0-9-]{1,48}$/.test(project || '') && isAbsolute(path),'projectPath')
+  if (['ade','library'].includes(action)) requireValue(/^[a-z-]+$/.test(name) && contract && JSON.stringify(contract).length<=64000,'contract')
   if (action==='enqueue') requireValue(contract?.id && JSON.stringify(contract).length<100000,'contract')
   return {action,task,project,contract,source,name,run,commit,mapping,executor,model,job,path,role,goal}
 }
@@ -166,7 +167,7 @@ export default function activate(orca) {
         health=null
         publish('checking')
       }
-      if(action!=='install' || !last)last={action,ok:true,result:JSON.stringify(result).slice(0,14000)}
+      if(action!=='install' || !last)last={action,ok:true,result:JSON.stringify(result).slice(0,action==='library'?250000:24000)}
     }).catch(error=>{last={action,ok:false,error:error.message}}).finally(()=>{
       current=null
       if (!closing && stage==='checking' && restart) start({action:'install',afterChange:true})

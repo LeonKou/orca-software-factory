@@ -211,7 +211,12 @@ def register(p,root=None,name=None):
 def context(p):
     info=project(p)
     from discovery import available
-    return dict(project=p,name=info['name'],capabilities=available(info),stack=json.loads(info['stack']),status=info['status'],
+    baseline={}
+    for name in ('PRINCIPLES.md','docs/PRINCIPLES.md','SYSTEM_BLUEPRINT.md','GOALS.md'):
+        path=Path(info['root'])/name
+        if path.resolve()==path and path.is_file() and path.stat().st_size<=1024*1024:
+            baseline[name]=dict(sha256=digest(path),excerpt=path.read_text()[:1600])
+    return dict(project=p,baseline=clean(baseline),name=info['name'],capabilities=available(info),stack=json.loads(info['stack']),status=info['status'],
         index=(meta(p)/'PROJECT.md').read_text()[:1300],organization=(ROOT/'brain/INDEX.md').read_text()[:800],
         principles=(ROOT/'brain/principles/CORE.md').read_text()[:2200],
         lessons=rows("SELECT details,status FROM knowledge_entries WHERE project=? AND status IN ('ACTIVE','VALIDATED','CANDIDATE') ORDER BY at DESC LIMIT 5",p),

@@ -14,10 +14,11 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725'
-INDEX = '6beadb57f4a952ff240b78679a8e1ec233cdb6451c9fa362cae59d6bee13d03d'
-DEPLOY = 'e8d2b20f11b91c6eb0e55926b4a1f15845343b324926f0af0ef38bb0e3730574'
-PUBLIC_PREVIOUS = {'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
+MANIFEST = '8124b923aca72af0abb3bcdf3f738bf63e1ce185f32dd7473eeb5dee7966fc4d'
+INDEX = 'd3f99faa6a2b6145aa2da552d15929c4594553ce7625cf918bc40d0d66929821'
+DEPLOY = 'f7638e4700af7dbba6cf161fcc79029a2ae7e229d335b2eb383568c5b16617bf'
+PUBLIC_PREVIOUS = {'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
+             '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 PREVIOUS = PUBLIC_PREVIOUS | {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
             '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'}
 BASE = Path(sys.argv[1])
@@ -299,6 +300,15 @@ def native_binding(root):
         if kind!='exact':
             entry['skillSource']='packet'
         mapping[role]=entry
+    # A previously bound role may now be classified as a known earlier template.
+    # Preserve its identity and binding mode. Every invocation carries the current packet.
+    if (root/'data/platform.json').exists():
+        prior=verify_binding(root)
+        check(prior['platform']=='orca','binding')
+        for role,entry in mapping.items():
+            current=prior['bots'][role]
+            check(all(current[k]==entry[k] for k in ('id','home')),'binding')
+            mapping[role]=current
     executor=REQUEST['executor']
     check(executor in ('native','codex'),'mapping')
     cfg=dict(platform='orca',cli=shutil.which('orca') or shutil.which('orca-ide'),bots=mapping,executor=executor)
@@ -353,6 +363,12 @@ def verify_binding(root):
 def operate(root):
     action=ACTION
     task=REQUEST.get('task','')
+    if action=='capability-report':
+        if (root/'data/platform.json').exists():
+            verify_binding(root)
+        return cli(root,action)
+    if action in ('ade','library'):
+        return run(root/'ai-org',action,REQUEST['name'],stdin=json.dumps(REQUEST['contract']),cwd=root,timeout=480)
     if action=='botSkill':
         role=REQUEST['role']
         skills=document(root/'organization/config/role-skills.json')

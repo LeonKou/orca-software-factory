@@ -22,7 +22,8 @@ from zoneinfo import ZoneInfo
 KIT=Path(__file__).resolve().parent
 PAYLOAD=KIT/'payload'
 MARK='factory-portable-v1'
-AUTO_FROM={'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
+AUTO_FROM={'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
+             '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 os.umask(0o077)
 
 
@@ -207,7 +208,7 @@ def activate(site,live,stage):
         raise
 
 
-def stage_skills(site,live):
+def stage_skills(site,live,preview=False,prior_roles=None):
     # Only this managed staging area is writable; never follow an operator-supplied Bot home.
     roles=read(live/'organization/config/role-skills.json')
     target=site/'target-bots'
@@ -229,7 +230,8 @@ def stage_skills(site,live):
                 current=digest(path)
                 if current==spec['sha256']:
                     continue
-                need(role=='verifier' and current==spec.get('source_sha256'),'拒绝覆盖未知技能 '+role)
+                recognized=prior_roles and current==prior_roles[role]['sha256']
+                need(recognized or current in spec.get('previous',[]),'拒绝覆盖未知技能 '+role)
                 prior=tree/role/'previous'/(current+'.md')
                 prior.parent.mkdir(exist_ok=True)
                 if prior.exists():
@@ -240,7 +242,7 @@ def stage_skills(site,live):
             shutil.copyfile(source,path)
             need(digest(path)==spec['sha256'],'技能复制失败')
             applied.append(role)
-        if applied:
+        if applied and not preview:
             if target.exists():
                 exchange(target,tree)
             else:
@@ -389,11 +391,20 @@ def main():
                 for script in ('ai-org','platform'):
                     (stage/script).chmod(0o700)
                 execute('/usr/bin/python3','-I','-B','-c',"import sys;sys.path.insert(0,sys.argv[1]);from foundation import initialize;initialize()",stage/'scripts')
+                if action in ('upgrade','update'):
+                    stage_skills(site,stage,preview=True)
                 write(stage/'data/release.json',entries)
                 write(stage/'data/probe.json',report)
                 check_files(stage,entries)
                 validate_database(stage,False)
+            if action in ('restore','rollback'):
+                current=read(live/'organization/config/role-skills.json') if live.exists() else {}
+                if current:
+                    check_files(live,read(live/'data/release.json'))
+                stage_skills(site,stage,preview=True,prior_roles=current)
             activate(site,live,stage)
+            if action in ('restore','rollback'):
+                stage_skills(site,live,prior_roles=current)
         return dict(action=action,release=read(live/'dependencies.lock.json')['release'],live=str(live),snapshot=args.name)
 
 

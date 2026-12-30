@@ -73,6 +73,46 @@ dialog::backdrop{background:#020510ad;backdrop-filter:blur(4px)}dialog h2{font-s
 'use strict'
 // Columns follow the language picker. Factory identifiers and user content stay verbatim.
 const dictionary = {
+ libProbe:['Goal to check locally','本地匹配的任务目标','ローカルで照合する目標','로컬에서 확인할 목표'],
+ "ade":["Project worktrees", "项目工作树", "プロジェクトの作業ツリー", "프로젝트 작업 트리"],
+ "library":["Reference skills", "本地参考技能", "参照スキル", "참조 스킬"],
+ "capability-report":["Check role & tool coverage", "检查角色与工具覆盖", "ロールとツールを確認", "역할과 도구 확인"],
+ "adeNote":["Use the imported primary checkout. Push the prepared branch and open the comparison URL yourself. Remote merge and branch deletion stay with the owner.", "使用已导入的主检出。准备好分支后自行推送并打开对比链接。远端合并与删支交由主人操作。", "取込済みの主作業ツリーで準備後、ブランチをプッシュして比較 URL を開きます。リモートのマージと削除は所有者が行います。", "가져온 기본 작업 트리에서 준비한 브랜치를 직접 푸시하고 비교 URL을 여세요. 원격 병합 및 삭제는 소유자가 수행합니다."],
+ "adeTask":["Factory task", "工厂任务", "工場のタスク", "작업 선택"],
+ "adeBranch":["Task branch", "任务分支", "作業ブランチ", "작업 브랜치"],
+ "adeHash":["Cleanup preview digest", "清理预览摘要", "削除プレビューのハッシュ", "정리 미리보기 해시"],
+ "adeOp":["Operation", "操作", "操作", "작업"],
+ "adeRun":["Run selected operation", "执行所选操作", "選択した操作を実行", "선택한 작업 실행"],
+ "ade_inventory":["Discover project roots", "发现项目根目录", "プロジェクトの場所を検出", "프로젝트 루트 찾기"],
+ "ade_inspect":["Inspect registration", "核查登记", "登録状況を確認", "등록 확인"],
+ "ade_register":["Register with Orca", "在 Orca 登记", "Orca に登録", "Orca에 등록"],
+ "ade_create":["Create or recover worktree", "创建或恢复工作树", "作業ツリーを作成・復旧", "작업 트리 생성 및 복구"],
+ "ade_adopt":["Link existing worktree", "关联已有工作树", "既存の作業ツリーを関連付け", "기존 작업 트리 연결"],
+ "ade_resume":["Check baseline and resume", "核实基线并续用", "基準を確認して再開", "기준 확인 후 재개"],
+ "ade_prepare":["Fast-forward to tested candidate", "快进至已验证候选", "検証済み候補へ早送り", "검증된 후보로 이동"],
+ "ade_submit":["Check push and prepare PR", "核对推送并准备 PR", "プッシュを確認し PR を準備", "푸시 확인 및 PR 준비"],
+ "ade_review":["Check independent review and CI", "核对独立评审与 CI", "独立レビューと CI を確認", "독립 검토 및 CI 확인"],
+ "ade_merge":["Request owner merge handoff", "请求主人批准合并交接", "マージ引継ぎを申請", "소유자 병합 승인 요청"],
+ "ade_sync":["Verify merge and sync", "验明合并并同步", "マージを検証して同期", "병합 검증 및 동기화"],
+ "ade_archive":["Approve archive", "申请归档", "保管を申請", "보관 승인 요청"],
+ "ade_preview":["Preview cleanup", "预览清理", "削除をプレビュー", "정리 미리보기"],
+ "ade_remove":["Remove owned worktree", "移除自有工作树", "所有する作業ツリーを削除", "소유 작업 트리 제거"],
+ "ade_remote-delete":["Request separate branch approval", "单独申请远端删支", "リモート削除を別途申請", "원격 삭제 별도 요청"],
+ "ade_history":["Audit history", "审计记录", "監査履歴", "감사 기록"],
+ "libraryNote":["Preview a local ZIP or folder, then enter a skill name to inspect its full instructions. Only SKILL.md is used. Check rights and dependencies first. Matching text goes to your selected model.", "先预览本地 ZIP 或目录，再填技能名查看全文。只接入 SKILL.md。请先核对许可、权限和依赖，匹配的正文会发送至所选模型。", "ZIP またはフォルダーをプレビュー後、名前を入力して全文を確認します。SKILL.md のみ使用します。権利と依存関係を確認してください。一致した内容は選択したモデルに送られます。", "ZIP 또는 폴더 미리보기 후 이름을 입력해 전문을 확인하세요. SKILL.md만 사용합니다. 권한과 종속성을 확인하세요. 일치한 문서는 선택한 모델에 전송됩니다."],
+ "libPath":["Absolute folder or ZIP path", "目录或 ZIP 绝对路径", "フォルダーまたは ZIP の絶対パス", "폴더 또는 ZIP 절대 경로"],
+ "libName":["Skill name", "技能名", "スキル名", "스킬 이름"],
+ "libRoles":["Role IDs separated by commas", "角色 ID，逗号分隔", "ロール ID（カンマ区切り）", "역할 ID를 쉼표로 구분"],
+ "libTrigger":["Phrase in the task goal", "任务目标中的触发词", "タスク目標内の語句", "작업 목표의 문구"],
+ "libAccept":["I reviewed permissions, dependencies, license and model sharing", "已核对权限、依赖、许可及模型共享范围", "権限・依存関係・ライセンス・モデル共有を確認済み", "권한, 종속성, 라이선스, 모델 공유 확인 완료"],
+ "libPreview":["Preview", "预览", "プレビュー", "미리보기"],
+ "libInstall":["Apply reviewed text", "接入已审阅文本", "確認済みテキストを適用", "검토한 텍스트 적용"],
+ "libList":["Installed", "已接入", "導入済み", "설치 목록"],
+ "libMatch":["Check trigger for first role", "核验首个角色触发条件", "先頭ロールの条件を確認", "첫 역할 트리거 확인"],
+ "libUndo":["Restore previous", "还原上一版", "前の版に戻す", "이전 버전 복원"],
+ "libRemove":["Remove skill", "移除技能", "スキルを削除", "스킬 제거"],
+ "libraryReview":["Preview this skill and confirm the review", "请预览该技能并确认审阅", "プレビューして確認してください", "스킬을 미리 보고 검토를 확인하세요"],
+
  allOffers:['All 12 proposals · select to copy','全部 12 个提议 · 点击全选复制','12 件の提案 · 選択してコピー','12개 제안 · 선택하여 복사'],offerPrompt:['Check existing bots first. For each missing role, run its offer in this bot chat and wait for me to confirm each card.','请先核对已有 Bot，仅为缺失角色在当前 Bot 聊天执行对应提议，逐张等待我确认。','既存の Bot を確認して、不足するロールだけこの Bot チャットで提案し、カードごとに私の確認を待ってください。','기존 Bot을 확인한 후 누락된 역할만 이 Bot 채팅에서 제안하고 카드별로 내 승인을 기다리세요.'],
  snapshotHint:['Open the Snapshot HUD panel from the Orca sidebar. Set Factory directory in plugin settings to read an existing dashboard.','从 Orca 侧栏打开快照控制台。在插件设置中填写工厂目录读取已有快照。','Orca サイドバーでスナップショットを開き、プラグイン設定で工場のディレクトリを指定してください。','Orca 사이드바에서 스냅샷을 열고 플러그인 설정에서 공장 디렉터리를 지정하세요.'],
  taskId:['Invalid task ID','任务编号无效','タスク ID が無効です','작업 ID 오류'],jobId:['Invalid request ID','回执编号无效','リクエスト ID が無効です','요청 ID 오류'],media:['Evidence missing or stale','证据缺失或版本已过期','証跡がないか古くなっています','증거 누락 또는 만료'],unknown:['Unsupported action','不支持的操作','未対応の操作です','지원하지 않는 작업'],commandFailed:['The engine command failed','引擎命令执行失败','エンジンの実行に失敗しました','엔진 명령 실패'],
@@ -300,7 +340,12 @@ function renderState() {
         const parsed=JSON.parse(result.result)
         $('#response').append(element('pre',parsed.sha256 || parsed.request))
       }
+      if(result.action==='library' && $('#referenceText'))$('#referenceText').onpreview(JSON.parse(result.result))
+      if(result.action==='ade' && $('#adePreview')){
+        try { $('#adePreview').value=JSON.parse(result.result).preview || '' } catch { $('#adePreview').value='' }
+      }
       const raw=element('details')
+      raw.open=['ade','capability-report'].includes(result.action)
       raw.append(element('summary',translate('sourceData')),element('pre',result.result))
       $('#response').append(raw)
     }
@@ -574,6 +619,22 @@ function projectPanel(){
   const project=field(panel,'projectId')
   const path=field(panel,'projectPath')
   panel.append(button('import',()=>act('import',{project:project.value.trim(),path:path.value.trim()}),'primary'))
+  const work=block('ade')
+  work.append(element('p',translate('adeNote')))
+  const op=field(work,'adeOp','','select')
+  for(const name of 'inventory inspect register create adopt resume prepare submit review merge sync archive preview remove remote-delete history'.split(' ')){
+    op.add(new Option(translate('ade_'+name),name))
+  }
+  const task=field(work,'adeTask','','select')
+  for(const item of board.tasks)task.add(new Option(item.id+' · '+item.title,item.id))
+  const branch=field(work,'adeBranch')
+  const pr=field(work,'GitHub PR')
+  pr.type='number'
+  pr.min='1'
+  const preview=field(work,'adeHash')
+  preview.id='adePreview'
+  work.append(button('adeRun',()=>act('ade',{name:op.value,contract:{path:path.value.trim(),task:task.value,
+    branch:branch.value.trim(),pr:Number(pr.value)||null,preview:preview.value.trim()}}),'primary'))
   const transfer=block('transfer')
   transfer.append(element('p',translate('transferHelp')))
   const file=field(transfer,'transfer')
@@ -670,10 +731,58 @@ function agentPanel(){
     const job=field(qa,'requestId')
     qa.append(button('receiveBot',()=>act('receiveBot',{job:job.value.trim()})))
   }
+  referencePanel()
   const peer=block('OpenCode')
   const model=field(peer,'model')
   model.placeholder='local/model'
   peer.append(button('opencode',()=>act('opencode',{model:model.value.trim()})))
+}
+function referencePanel(){
+  const panel=block('library')
+  panel.append(element('p',translate('libraryNote')))
+  const path=field(panel,'libPath')
+  const name=field(panel,'libName')
+  const roles=field(panel,'libRoles')
+  const trigger=field(panel,'libTrigger')
+  const goal=field(panel,'libProbe')
+  const reviewed=field(panel,'libAccept')
+  reviewed.type='checkbox'
+  const text=element('pre')
+  text.id='referenceText'
+  text.style.maxHeight='330px'
+  text.style.overflow='auto'
+  panel.append(text)
+  for(const input of [name,path]) input.oninput=()=>{
+    text.textContent=''
+    text.dataset.sha=''
+    text.dataset.previous=''
+    reviewed.checked=false
+  }
+  const run=op=>{
+    const group=roles.value.split(',').map(s=>s.trim()).filter(Boolean)
+    if(op==='install' && (!reviewed.checked || !text.dataset.sha))throw Error('libraryReview')
+    return act('library',{name:op,contract:{path:path.value.trim(),name:name.value.trim(),roles:group,
+      role:group[0],trigger:trigger.value.trim(),goal:goal.value,reviewed:reviewed.checked,
+      sha256:text.dataset.sha,previous:text.dataset.previous||''}})
+  }
+  text.onpreview=result=>{
+    text.textContent=JSON.stringify(result,null,2)
+    if(result.text && result.name===name.value.trim().toLowerCase()){
+      text.textContent=result.text+'\n'+JSON.stringify({...result,text:undefined},null,2)
+      roles.value=result.roles.join(', ')
+      text.dataset.sha=result.sha256
+      text.dataset.previous=result.previous
+      reviewed.checked=false
+    }else if(result.seal){
+      text.dataset.previous=result.seal
+    }
+    if(Array.isArray(result)){
+      const item=result.find(r=>r.name===name.value.trim())
+      if(item?.seal)text.dataset.previous=item.seal
+    }
+  }
+  row(panel,...['preview','install','list','match','undo','remove'].map(op=>button('lib'+op[0].toUpperCase()+op.slice(1),()=>run(op))))
+  panel.append(button('capability-report',()=>act('capability-report')))
 }
 function maintenancePanel(){
   const health=block('maintenance')

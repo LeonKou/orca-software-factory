@@ -41,9 +41,9 @@ test('initializes from shipped files in an empty data directory without fetching
   const temporary = await mkdtemp(join(tmpdir(),'factory-cold-'))
   const base = join(temporary,'plugins-data','local.software-factory','factory')
   const engine = fileURLToPath(new URL('./engine.py',import.meta.url))
-  const invoke = action => {
+  const invoke = (action,params={}) => {
     const output = execFileSync('/usr/bin/python3',['-I','-B',engine,base],{
-      cwd:base,encoding:'utf8',input:JSON.stringify({action}),
+      cwd:base,encoding:'utf8',input:JSON.stringify({action,...params}),
       env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TMPDIR:base,HOME:temporary}
     })
     return JSON.parse(output.trim().split('\n').at(-1)).result
@@ -61,6 +61,32 @@ test('initializes from shipped files in an empty data directory without fetching
     assert.equal(empty.backend,null)
     assert.equal(invoke('install').changed,0)
     assert.equal(invoke('board').registered,0)
+    const report=invoke('capability-report')
+    assert.equal(report.binding,'unbound')
+    assert.equal(Object.keys(report.roles).length,12)
+    assert.equal(Object.values(report.roles).flatMap(row=>row.bound).length,59)
+    const library=(name,contract={})=>invoke('library',{name,contract})
+    const path=join(temporary,'references')
+    const source=join(path,'review-scope')
+    const skipped=join(path,'Magpie-Sessions')
+    const alias=join(path,'other')
+    for (const dir of [source,skipped,alias])await mkdir(dir,{recursive:true})
+    const skill=name=>'---\nname: '+name+'\nlicense: MIT\ndescription: Check retries\n---\nCheck duplicate writes.'
+    await writeFile(join(source,'SKILL.md'),skill('review-scope'))
+    await writeFile(join(skipped,'SKILL.md'),skill('other-name'))
+    await writeFile(join(alias,'SKILL.md'),skill('MAGPIE-SESSIONS'))
+    const entries=library('preview',{path})
+    assert.deepEqual(entries.map(entry=>entry.name),['review-scope'])
+    const request={path,name:'review-scope',roles:['reviewer'],trigger:'retry',reviewed:true,sha256:entries[0].sha256}
+    const added=library('install',request)
+    assert.deepEqual(library('install',request),added)
+    assert.deepEqual(library('match',{role:'reviewer',goal:'Retry the write'}),[added])
+    assert.deepEqual(library('match',{role:'builder',goal:'Retry the write'}),[])
+    assert.deepEqual(library('match',{role:'reviewer',goal:'Adjust a comma'}),[])
+    await writeFile(join(source,'SKILL.md'),skill('review-scope')+' Changed')
+    assert.throws(()=>library('install',request))
+    library('remove',{name:added.name,previous:added.seal})
+    assert.deepEqual(library('list'),[])
   } finally {
     await rm(temporary,{recursive:true,force:true})
   }

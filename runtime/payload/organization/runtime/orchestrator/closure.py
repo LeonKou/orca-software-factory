@@ -37,7 +37,17 @@ def binding(item,report,db):
 def git_proof(repo,item,commit):
     require(git(repo,'rev-parse','HEAD')==commit,'目标分支未指向合并提交')
     parents=git(repo,'show','-s','--format=%P',commit).split()
-    require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')
+    if parents==[item['base']]:
+        path=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
+        require(path.resolve()==path and path.is_file(),'mergeMissing')
+        state=read(path)
+        require(state['merged']['commit']==commit and state['candidate']==item['head'] and
+                state['base']==item['base'] and state['checks']['head']==item['head'],'mergeMissing')
+        from adapters.orca_projects import reviews
+        proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
+        require(proof['merge']==commit and proof['reviewers'],'mergeMissing')
+    else:
+        require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')
     tree=git(repo,'rev-parse',commit+'^{tree}')
     require(tree==git(repo,'rev-parse',item['head']+'^{tree}'),'合并树与验收版本不同')
     return parents,tree
@@ -56,7 +66,7 @@ def request_record(t):
     with transaction() as db:
         item=task(t,db)
         _,target,summary=current_binding(item,db)
-        did=request(db,item['project'],t,'policy',target,summary,'仅登记外部已完成的合并事实，须提供双方父提交及已验收文件树。候选 '+item['head']+' 基线 '+item['base'])
+        did=request(db,item['project'],t,'policy',target,summary,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
         return dict(decision=did,target=target,digest=summary)
 
 

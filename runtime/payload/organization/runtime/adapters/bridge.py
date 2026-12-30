@@ -34,10 +34,12 @@ def bindings(cfg):
 
 
 def packet(cfg,role,project,task,instance,goal,context,timeout):
+    from capabilities import role_skill, guidance
+    from library import supplement
     skill=config('role-skills.json')[role]
     return clean(dict(protocol=1,op='invoke',request=instance,project=project,task=task,role=role,
-        bot=bindings(cfg)[role],skill_sha256=skill['sha256'],skill=(ORG/'skills'/skill['skill']/'SKILL.md').read_text(),
-        system=(ORG/'agents'/role/'SYSTEM.md').read_text(),goal=goal,context=context,
+        bot=bindings(cfg)[role],skill_sha256=skill['sha256'],skill=role_skill(role),
+        system=(ORG/'agents'/role/'SYSTEM.md').read_text()+guidance(role),goal=goal,context=supplement(role,goal,context),
         deadline=time.time()+timeout,tools=[],fresh_context=True))
 
 
@@ -85,7 +87,7 @@ def probe(cfg,read_only=False):
             require(path.resolve()==path and path.is_file() and path.stat().st_nlink==1,'目标原生技能缺失或非独立文件 '+role)
             actual=digest(path)
             if actual!=skills[role]:
-                require(read_only and actual==config('role-skills.json')[role].get('source_sha256'),'目标原生技能漂移 '+role)
+                require(actual in config('role-skills.json')[role].get('previous',[]),'目标原生技能漂移 '+role)
                 legacy.append(role)
         for command,flag in [('send','--chat'),('inbox','--run'),('reply','--id')]:
             out=subprocess.run([cli,'orchestration',command,'--help'],capture_output=True,text=True,timeout=10)
@@ -117,13 +119,11 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
     require(len(sent)+one('SELECT count(*) n FROM agent_instances WHERE started>=?',daily)['n']<limits['organization']['max_calls_day'],'原生调用预算已用尽')
     require(sum(r['project']==project for r in sent)+one('SELECT count(*) n FROM agent_instances WHERE project=? AND started>=?',project,daily)['n']<limits['project']['max_calls_day'],'项目调用预算已用尽')
     role_skill(role)
-    readiness=probe(cfg,read_only)
+    probe(cfg,read_only)
     req=packet(cfg,role,project,None,uid('native'),goal,{} if read_only else context(project),1200)
     body='请仅使用本次输入包附带的 factory-'+role+' 技能。只处理输入数据，禁止调用项目工具或执行写操作。通过原线程回复纯 JSON，保留 protocol, request, project, task, role, bot, skill_sha256，附 status=OK, tools=[], thread=新会话标识, result=文本。\n'+encode(req)
     if read_only:
         require(project=='portable-probe' and info(project)['root']==str(ROOT/'examples'/project),'原生探测只接受空白自有项目 portable-probe')
-        if role in readiness['source_skill']:
-            req['skill_sha256']=config('role-skills.json')[role]['source_sha256']
         req={k:req[k] for k in ('protocol','request','project','task','role','bot','skill_sha256','deadline')}
         body=('软件工厂便携版原生只读连通性测试。仅根据本次校验请求答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
     record=ROOT/'data/outbox'/(req['request']+'.json')

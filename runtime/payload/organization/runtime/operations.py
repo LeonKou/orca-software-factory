@@ -33,6 +33,10 @@ def route(p,kind,subject):
     route=config('routing.yaml').get(kind,kind)
     require(route in config('routing.yaml').values(),'未知工作流')
     wf=read(ORG/'workflows'/(route+'.json'))
+    if route in ('WF-11','WF-12'):
+        from capabilities import role_skill
+        for role in ('learning','evolution','commander'):
+            role_skill(role)
     with transaction() as db:
         ref=uid('WF')
         db.execute('INSERT INTO flows VALUES(?,?,?,?,?,?,?,?)',(ref,p,route,clean(subject),0,'ACTIVE','[]',time.time()))
