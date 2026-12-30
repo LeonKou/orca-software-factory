@@ -10,12 +10,58 @@
         "url": "https://github.com/LeonKou/orca-software-factory.git",
         "ref": "main"
       },
-      "description": "Tactical command dashboard for local software delivery, agents, quality and handoffs. 研发组织本地控制台，查看项目、智能体、质量与交接，支持并发演示。",
+      "description": "Tactical dashboard for local delivery, agents and quality. 研发组织本地控制台，查看项目、智能体与交接。演示视频 · Demo → leonkou.github.io/orca-software-factory/ · Read the README",
       "categories": [
         "productivity",
         "developer-tools"
       ],
       "releases": [
+        {
+          "version": "1.0.1",
+          "commit": "f329eb2303789e5bc5d841c58da22f368db0dc52",
+          "contentHash": "e04d6d4adba41bc33f08b9761d117d51d30b9b8d5ae15e3733f22862c81cbd40",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.246",
+          "name": "Software Factory HUD · 软件工厂",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Software Factory · 软件工厂"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "images": {
+            "icon": {
+              "path": "images/icon.png",
+              "alt": "Software Factory HUD · 软件工厂",
+              "sha256": "dda8ab773615b063e049bc755f133d30896033c18207d68f8cd6b28986e9fe22",
+              "width": 256,
+              "height": 256
+            },
+            "cover": {
+              "path": "images/watch-demo.png",
+              "alt": "Software Factory HUD · 扫码看 17 秒实录，或打开 Read the README 查看完整视频。Scan the code or open the README to watch.",
+              "sha256": "0658970b87dde0e5dfc751badeb6e234d82bb3db9e98ad7b0a0cb026afb5e7ed",
+              "width": 1600,
+              "height": 1000
+            },
+            "screenshots": [
+              {
+                "path": "images/demo.png",
+                "alt": "Simulated parallel updates in the dashboard · 并发光标演示",
+                "sha256": "46d4247ca04a097fb433986a59e5c941e98d690e0d4fdea5abeb07b202123af6",
+                "width": 1600,
+                "height": 1000
+              }
+            ]
+          },
+          "license": "MIT",
+          "repository": "https://github.com/LeonKou/orca-software-factory",
+          "homepage": "https://leonkou.github.io/orca-software-factory/",
+          "changelog": "Watch the 17-second demo via the animated README preview. 扫描封面二维码或打开 README 查看实录。"
+        },
         {
           "version": "1.0.0",
           "commit": "6433f02a90c692f2f21d8b4eb2574a93b845f3f9",
