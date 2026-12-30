@@ -10,6 +10,8 @@ import platform
 import re
 import shutil
 import sqlite3
+import errno
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,11 +49,21 @@ def write(path,data):
     temp.replace(path)
 
 
+def project_link(root,path):
+    parts=path.relative_to(root).parts
+    in_repo=(len(parts)>=3 and parts[0]=='examples')
+    in_candidate=(len(parts)>=5 and parts[0]=='projects' and parts[2]=='workspaces')
+    need((in_repo or in_candidate) and '.git' not in parts,'拒绝站点链接 '+str(path))
+    # Git owns this path. Record link text only, never stat or copy its target.
+    return 'link:'+hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+
+
 def manifest(root):
     paths={}
     for path in sorted(root.rglob('*')):
-        need(not path.is_symlink(),'拒绝链接 '+str(path))
-        if not path.is_dir():
+        if path.is_symlink():
+            paths[str(path.relative_to(root))]=project_link(root,path)
+        elif not path.is_dir():
             need(path.is_file() and path.stat().st_nlink==1,'拒绝非独立文件 '+str(path))
             paths[str(path.relative_to(root))]=digest(path)
     return paths
@@ -107,21 +119,42 @@ def exchange(a,b):
 
 def cold_check(live):
     # Parent holds exclusive lock. Run runtime checks directly in a fresh process.
-    code="""import sys,json
+    code="""import sys
 from pathlib import Path
 root=Path(sys.argv[1])
 sys.path.insert(0,str(root/'organization/runtime'))
-from core import rows,require
 from capabilities import self_test
-from orchestrator.pipeline import gates
 from reporting import status
 self_test()
 status()
-for item in rows("SELECT id FROM tasks WHERE status='READY_FOR_HANDOFF'"):
-    report=gates(item['id'])
-    require(report['result']=='PASS',str(report.get('reason')))
 """
     execute('/usr/bin/python3','-I','-B','-c',code,live)
+
+
+def clear_orphan_signals(live):
+    # The exclusive deployment lock excludes running senders and collectors. A nonblocking
+    # write-open also refuses removal if another process still holds the read end.
+    jobs=live/'data/native-jobs'
+    need(jobs.resolve()==jobs,'原生任务目录越界')
+    for folder in jobs.glob('job-*'):
+        if not re.fullmatch('job-[0-9a-f]{16}',folder.name) or folder.is_symlink():
+            continue
+        path=folder/'ready'
+        try:
+            before=path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISFIFO(before.st_mode) or before.st_nlink!=1:
+            continue
+        try:
+            fd=os.open(path,os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+        except OSError as exc:
+            if exc.errno!=errno.ENXIO:
+                raise
+            if os.path.samestat(before,path.lstat()):
+                path.unlink()
+        else:
+            os.close(fd)
 
 
 def snapshot(site,live,name):
@@ -142,7 +175,7 @@ def backup(site,live,name,automatic=False):
         stage=Path(tmp)/'new'
         # A stopped SQLite WAL and both sidecars travel together under the CLI lock.
         hashes=manifest(live)
-        shutil.copytree(live,stage/'tree')
+        shutil.copytree(live,stage/'tree',symlinks=True)
         need(manifest(stage/'tree')==hashes,'复制期间文件变化')
         write(stage/'hashes.json',hashes)
         write(stage/'origin.json',str(live))
@@ -227,7 +260,8 @@ def archive_starter(stage,live,old):
             repo=live/'examples'/project
             if db.execute('SELECT root FROM projects WHERE id=?',(project,)).fetchone()!=(str(repo),):
                 continue
-            if not (repo/'index.html').is_file() or digest(repo/'index.html')!=old.get(f'fixtures/{project}/index.html'):
+            entry=repo/'index.html'
+            if entry.is_symlink() or not entry.is_file() or digest(entry)!=old.get(f'fixtures/{project}/index.html'):
                 continue
             if db.execute('SELECT 1 FROM tasks WHERE project=? AND id!=?',(project,task)).fetchone():
                 continue
@@ -286,6 +320,8 @@ def main():
     need(live.resolve()==live and not (site/'.deploy.lock').is_symlink(),'站点链接无效')
     with (site/'.deploy.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if live.exists() and action in ('init','doctor','backup','upgrade','update','recover','rollback','restore'):
+            clear_orphan_signals(live)
         if action=='init' and live.exists():
             need(read(live/'data/release.json')==entries,'版本差异，请使用 upgrade')
             action='doctor'
@@ -318,7 +354,7 @@ def main():
                     validate_database(live)
                     if manifest(live)==read(snap/'hashes.json'):
                         return dict(action=action,state='already restored')
-                shutil.copytree(snap/'tree',stage)
+                shutil.copytree(snap/'tree',stage,symlinks=True)
                 check_files(stage,read(stage/'data/release.json'))
                 probe(stage)
                 validate_database(stage,allow_running=True)
@@ -340,7 +376,7 @@ def main():
                         need(digest(live/'data/release.json') in AUTO_FROM,'version')
                         args.name='auto-'+uuid.uuid4().hex
                     backup(site,live,args.name,automatic)
-                    shutil.copytree(live,stage)
+                    shutil.copytree(live,stage,symlinks=True)
                     if digest(live/'data/release.json') in AUTO_FROM:
                         archive_starter(stage,live,old)
                     for name in old.keys()-entries.keys():

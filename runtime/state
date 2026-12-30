@@ -154,7 +154,9 @@ def state_hash(root):
     files={}
     for path in sorted(root.rglob('*')):
         rel=str(path.relative_to(root))
-        need(not path.is_symlink(),'站点含链接')
+        if path.is_symlink():
+            files[rel]=ops['project_link'](root,path)
+            continue
         if path.is_file() and rel not in ('data/org.db','data/org.db-shm','data/org.db-wal') and not rel.startswith('data/transfers/'):
             if '.git' in path.parts and path.name=='index':
                 raw=subprocess.check_output(['/usr/bin/git','--git-dir='+str(path.parent),'ls-files','--stage','-z'],env={'PATH':'/usr/bin:/bin','GIT_CONFIG_GLOBAL':'/dev/null','GIT_CONFIG_NOSYSTEM':'1'})
@@ -284,7 +286,7 @@ def main():
                     snap=ops['snapshot'](site,live,name)
                     need(snap.exists() and read(snap/'origin.json')==str(live) and ops['manifest'](snap/'tree')==read(snap/'hashes.json'),'找不到完好快照')
                     stage=Path(tmp)/'compare'
-                    shutil.copytree(snap/'tree',stage)
+                    shutil.copytree(snap/'tree',stage,symlinks=True)
                     need(state_hash(live)==state_hash(stage),'找不到本次迁移或目标已有变化')
                     return dict(result,state='already rolled back')
                 prior=read(live/receipt)
@@ -292,7 +294,7 @@ def main():
                 snap=ops['snapshot'](site,live,name)
                 need(read(snap/'origin.json')==str(live) and ops['manifest'](snap/'tree')==read(snap/'hashes.json'),'快照不匹配')
                 stage=Path(tmp)/'rollback'
-                shutil.copytree(snap/'tree',stage)
+                shutil.copytree(snap/'tree',stage,symlinks=True)
                 need(prior['before']==state_hash(stage),'回滚基线不匹配')
                 ops['activate'](site,live,stage)
                 return result
@@ -301,7 +303,7 @@ def main():
                 return dict(result,state='already imported')
             before=state_hash(live)
             ops['manifest'](live)
-            shutil.copytree(live,work,dirs_exist_ok=True)
+            shutil.copytree(live,work,dirs_exist_ok=True,symlinks=True)
             populate(work,data,token)
             ops['validate_database'](work)
             need(before==state_hash(live),'迁移期间目标已变化')
@@ -309,7 +311,7 @@ def main():
             if snap.exists():
                 need(read(snap/'origin.json')==str(live) and ops['manifest'](snap/'tree')==read(snap/'hashes.json'),'旧快照无效')
                 compare=Path(tmp)/'compare'
-                shutil.copytree(snap/'tree',compare)
+                shutil.copytree(snap/'tree',compare,symlinks=True)
                 need(state_hash(compare)==before,'旧快照冲突')
             else:
                 ops['backup'](site,live,name)

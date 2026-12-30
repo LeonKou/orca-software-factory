@@ -15,8 +15,8 @@ from pathlib import Path
 
 os.umask(0o077)
 MANIFEST = 'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725'
-INDEX = 'd51a9c508503c20f5e9a54f3f1bf8440cd2096f8853f80169c0f8d84068127d7'
-DEPLOY = 'a4b3af3a82dac21741893b56aefae9d3f73ef38e7cd3ebc37d5c1e7986a43564'
+INDEX = '729282075d2464865ebe3d34fada0f2a10676b9aa2d33990bf7a68179baf73d1'
+DEPLOY = 'c0a8a63a6d5f3e519136cdf006de5410fd78af08ae87095cbde252b8629b4958'
 PUBLIC_PREVIOUS = {'77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 PREVIOUS = PUBLIC_PREVIOUS | {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
             '46dbac77ab742e7f9411746e420b2ea876a7f2b93301382ea9e25d77e673fb32'}
@@ -263,10 +263,14 @@ def details(root, task):
 def clone_project(root, project, source):
     check(re.fullmatch('[a-z][a-z0-9-]{1,48}',project) and project not in ('registry','templates'),'projectPath')
     origin=plain(Path(source))
-    check(origin.is_dir() and (origin/'.git').is_dir() and BASE not in origin.parents, 'projectPath')
+    check(origin.is_dir() and (origin/'.git').exists() and BASE not in origin.parents, 'projectPath')
     dest=plain(root/'examples'/project)
     git=['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','protocol.allow=never','-c','protocol.file.allow=always']
-    check(plain(origin/'.git').is_dir() and run(*git,'-C',origin,'rev-parse','--show-toplevel',text=True)==str(origin),'projectPath')
+    plain(origin/'.git')
+    check(run(*git,'-C',origin,'rev-parse','--show-toplevel',text=True)==str(origin),'projectPath')
+    if (origin/'.git').is_file():
+        metadata=plain(Path(run(*git,'-C',origin,'rev-parse','--absolute-git-dir',text=True)))
+        check(plain(metadata/'gitdir').read_text().strip()==str(origin/'.git'),'projectPath')
     if not dest.exists():
         with tempfile.TemporaryDirectory(dir=root/'examples') as tmp:
             stage=Path(tmp)/'repo'
@@ -411,7 +415,9 @@ def operate(root):
             path=Path(tmp)/'contract.json'
             atomic(path,contract)
             return cli(root,'enqueue',path)
-    if action in ('resume','recover','org-doctor','dashboard'):
+    if action=='recover':
+        return deploy('recover',SITE)
+    if action in ('resume','org-doctor','dashboard'):
         return cli(root,action)
     if action=='resumeTask':
         return cli(root,'resume',task)
