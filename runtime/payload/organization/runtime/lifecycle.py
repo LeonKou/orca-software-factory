@@ -1,9 +1,12 @@
 """Task-bound local worktrees and audited handoffs. The owner controls remote writes."""
 from copy import deepcopy
 import fcntl
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 from urllib.parse import quote
@@ -134,9 +137,58 @@ def approved_handoff(item,state,scope,db=None,*,active=False):
     return bool(rows("SELECT id FROM decisions WHERE project=? AND task=? AND operation=? AND target=? AND digest=? AND id=? AND status='APPROVED' AND approved_by='Human Owner' AND conditions=''",*args,receipt['decision'],db=db))
 
 
-def clean_tree(path,ignored=False):
+def matches_index(path,mode,oid):
+    # Compare raw Git blob bytes. Filters and text conversions can otherwise
+    # hide local edits. Never follow a flagged symlink or open a special file.
+    info=path.lstat()
+    blob=hashlib.new('sha256' if len(oid)==64 else 'sha1')
+    if mode==b'120000' and stat.S_ISLNK(info.st_mode):
+        target=os.fsencode(os.readlink(path))
+        blob.update(b'blob %d\0'%len(target)+target)
+    elif mode in (b'100644',b'100755') and stat.S_ISREG(info.st_mode):
+        if bool(info.st_mode & stat.S_IXUSR)!=(mode==b'100755'):
+            return False
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+            if not os.path.samestat(info,os.fstat(stream.fileno())):
+                return False
+            blob.update(b'blob %d\0'%info.st_size)
+            for block in iter(lambda:stream.read(1024*1024),b''):
+                blob.update(block)
+    else:
+        return False
+    current=path.lstat()
+    return (os.path.samestat(info,current) and info.st_ctime_ns==current.st_ctime_ns and
+            blob.hexdigest().encode()==oid)
+
+
+def verify_flagged_files(path):
+    # Read the stored flags even if sparse checkout would clear skip-worktree
+    # in memory for a materialized file. Never refresh the user's index.
+    cmd,env=git_command(path,'--no-optional-locks','-c','core.sparseCheckout=false',
+                        'ls-files','--stage','-v','-z')
+    result=subprocess.run(cmd,env=env,capture_output=True,timeout=30)
+    require(result.returncode==0,'dirtyTree: 无法读取索引，请核对检出后重试')
+    for entry in result.stdout.split(b'\0'):
+        if not entry or entry[:1]==b'H':
+            continue
+        header,name=entry.split(b'\t',1)
+        flag,mode,oid,stage=header.split()
+        if not (flag.islower() or flag==b'S'):
+            continue
+        file=path/os.fsdecode(name)
+        try:
+            valid=stage==b'0' and file.parent.resolve()==file.parent and matches_index(file,mode,oid)
+        except (OSError,RuntimeError):
+            valid=False
+        require(valid,f'dirtyTree {str(file)!r} [{flag.decode()}] 请先另存修改，核对索引标志和稀疏检出，恢复已验证内容后重试')
+
+
+def clean_tree(path,ignored=False,*,refresh_stat=False):
     require(path.resolve()==path and git(path,'rev-parse','--show-toplevel')==str(path),'projectPath')
+    verify_flagged_files(path)
     args=['status','--porcelain','--untracked-files=all','--ignore-submodules=none']
+    if not refresh_stat:
+        args.insert(0,'--no-optional-locks')
     if ignored:
         args.append('--ignored')
     require(not git(path,*args),'dirtyTree')
@@ -500,7 +552,9 @@ def fast_forward(target,commit):
             proc.stdin.flush()
             require(proc.stdout.readline()=='start: ok\n' and proc.stdout.readline()=='prepare: ok\n','treeBusy')
             target.verify(old)
-            require(clean_tree(path,True)==old,'baselineChanged')
+            # Only the fast-forward writer needs a fresh stat cache for
+            # git apply --index, including after a checkout was copied.
+            require(clean_tree(path,True,refresh_stat=old!=commit)==old,'baselineChanged')
             if old!=commit:
                 apply_tree(path,old,commit,target.guard)
             target.verify(old)

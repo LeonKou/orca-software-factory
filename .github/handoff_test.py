@@ -739,6 +739,22 @@ def exercise(root, strategy):
     git(work, 'push', 'origin', commit+':trunk')
     proof['merge'] = commit
     approve(act('sync')['recordApproval'])
+    def hidden_edit(flag, operation):
+        tracked = work/'cli.py'
+        original = tracked.read_bytes()
+        index = Path(git(work, 'rev-parse', '--absolute-git-dir'))/'index'
+        git(work, 'update-index', '--'+flag, 'cli.py')
+        tracked.write_bytes(original + b'# local edit\r\n')
+        before = index.read_bytes(), tracked.read_bytes()
+        assert not git(work, '--no-optional-locks', 'status', '--porcelain')
+        refused(operation, 'cli.py')
+        assert before == (index.read_bytes(), tracked.read_bytes())
+        tracked.write_bytes(original)
+        git(work, 'update-index', '--no-'+flag, 'cli.py')
+
+    for flag in ('assume-unchanged', 'skip-worktree'):
+        hidden_edit(flag, lambda: record_merge(task_id, commit))
+        assert not rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)
     assert record_merge(task_id, commit)['status'] == 'DONE'
     approve(act('archive'))
     act('archive')
@@ -761,6 +777,10 @@ def exercise(root, strategy):
             raise InterruptedError('lost reply')
         return dict(branchDeleted=False)
     with patch.object(host, 'supports_keep_branch', return_value=True), patch.object(host, 'orca', remove_tree):
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            hidden_edit(flag, lambda: act('preview'))
+            hidden_edit(flag, remove)
+            assert not calls and not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
         for key, value, reason in [('comment', 'another claim', 'registryConflict'), ('children', ['child'], 'treeBusy'),
                                    ('instance', 'replacement', 'registryConflict'), ('occupied', True, 'treeBusy')]:
             during_tip(remove, key, value, reason, hit=4)
