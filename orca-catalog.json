@@ -1,0 +1,66 @@
+{
+  "catalogVersion": 2,
+  "name": "LeonKou · Software Factory",
+  "owner": "leonkou",
+  "plugins": [
+    {
+      "id": "leonkou.software-factory",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/LeonKou/orca-software-factory.git",
+        "ref": "main"
+      },
+      "description": "Tactical command dashboard for local software delivery, agents, quality and handoffs. 研发组织本地控制台，查看项目、智能体、质量与交接，支持并发演示。",
+      "categories": [
+        "productivity",
+        "developer-tools"
+      ],
+      "releases": [
+        {
+          "version": "1.0.0",
+          "commit": "6433f02a90c692f2f21d8b4eb2574a93b845f3f9",
+          "contentHash": "f30509949743e8f69ce1674bbdaf0b9b4e378452999a4c6627bf94bfa52c642d",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.246",
+          "name": "Software Factory HUD · 软件工厂",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Software Factory · 软件工厂"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "images": {
+            "icon": {
+              "path": "images/icon.png",
+              "alt": "Software Factory HUD · 软件工厂",
+              "sha256": "dda8ab773615b063e049bc755f133d30896033c18207d68f8cd6b28986e9fe22",
+              "width": 256,
+              "height": 256
+            },
+            "cover": {
+              "path": "images/cover.png",
+              "alt": "Software Factory HUD · 项目与智能体核验概览 / synthetic sample",
+              "sha256": "bc2ccbbbe89fa37b032564e8658ded864b83838ffadc36b4c941b8702de73a50",
+              "width": 1600,
+              "height": 1000
+            },
+            "screenshots": [
+              {
+                "path": "images/demo.png",
+                "alt": "Simulated parallel updates in the dashboard · 并发光标演示",
+                "sha256": "46d4247ca04a097fb433986a59e5c941e98d690e0d4fdea5abeb07b202123af6",
+                "width": 1600,
+                "height": 1000
+              }
+            ]
+          },
+          "license": "MIT",
+          "repository": "https://github.com/LeonKou/orca-software-factory"
+        }
+      ]
+    }
+  ]
+}
