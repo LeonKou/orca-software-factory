@@ -178,6 +178,34 @@ def exercise(root, strategy):
         assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
         assert rows('SELECT id FROM agent_instances WHERE task=?', task_id) == calls
         assert len(rows('SELECT id FROM evidence WHERE task=?', task_id)) == 2
+        # A publication can roll back after both files reached disk. A new
+        # process must complete that same attempt without another model call.
+        delivery_task = 'CHECK-DB'
+        enqueue(dict(contract, id=delivery_task))
+        with transaction() as db:
+            db.execute("""CREATE TRIGGER reject_delivery BEFORE INSERT ON audit_logs
+                WHEN NEW.action='handoff.published' AND NEW.task='CHECK-DB'
+                BEGIN SELECT RAISE(ABORT,'journal unavailable'); END""")
+        try:
+            pipeline.run(delivery_task)
+        except sqlite3.IntegrityError as exc:
+            assert 'journal unavailable' in str(exc)
+        else:
+            raise AssertionError('Expected publication rollback')
+        blocked = task(delivery_task)
+        assert blocked['status'] == 'HANDOFF_BLOCKED' and blocked['attempt'] == 1
+        publications = "SELECT id FROM audit_logs WHERE action='handoff.published' AND task=?"
+        assert not rows(publications, delivery_task)
+        with transaction() as db:
+            db.execute('DROP TRIGGER reject_delivery')
+        for _ in range(2):
+            subprocess.check_output([live/'ai-org', 'handoff', delivery_task], text=True)
+        assert task(delivery_task)['head'] == blocked['head'] and pipeline.gates(delivery_task)['result'] == 'PASS'
+        assert len(rows(publications, delivery_task)) == 1
+        assert len(rows('SELECT id FROM agent_instances WHERE task=?', delivery_task)) == 2
+        with transaction() as db:
+            from scheduler.queueing import transition
+            transition(db, delivery_task, 'CANCELLED', 'portfolio', 'Fixture complete')
         item = task(task_id)
         head = item['head']
         notes = meta(project)/'releases'/task_id/head/'notes.json'
@@ -517,7 +545,38 @@ def exercise(root, strategy):
     approve(act('sync'))
     current = act('sync')['recordApproval']
     assert current['digest'] != synced['recordApproval']['digest']
-    approve(current)
+    original_id = trees[1]['id']
+    trees[1]['id'] = 'reassigned'
+    refused(lambda: decide(current['decision']), 'registryConflict')
+    trees[1]['id'] = original_id
+    assert decide(current['decision']) == 'APPROVED'
+    trees[1]['id'] = 'reassigned'
+    refused(lambda: record_merge(task_id, commit), 'registryConflict')
+    trees[1]['id'] = original_id
+
+    def late_change(change, reason):
+        queried = []
+        def worktrees(repo):
+            queried.append(repo)
+            if len(queried) == 3:
+                change()
+            return trees
+        with patch.object(host, 'worktrees', worktrees):
+            refused(lambda: record_merge(task_id, commit), reason)
+        assert len(queried) == 3 and task(task_id)['status'] == 'READY_FOR_HANDOFF'
+        assert not rows("SELECT id FROM task_events WHERE status='DONE' AND task=?", task_id)
+
+    for path in (artifact, notes, live/read(notes)['review'], live/read(notes)['evidence']):
+        raw = path.read_bytes()
+        late_change(lambda: path.write_bytes(b'{}'), '门禁')
+        assert path.read_bytes() == b'{}'
+        path.write_bytes(raw)
+    late_change(lambda: git(clone, 'switch', '-qc', 'unrelated', base), '目标分支')
+    assert git(clone, 'branch', '--show-current') == 'unrelated'
+    git(clone, 'switch', 'trunk')
+    late_change(lambda: git(source, 'switch', '-qc', 'external', commit), 'upstreamChanged')
+    assert git(source, 'branch', '--show-current') == 'external'
+    git(source, 'switch', 'trunk')
     assert record_merge(task_id, commit)['status'] == 'DONE'
     # Simulate a stale legacy pending row that predates transactional expiry.
     with transaction() as db:

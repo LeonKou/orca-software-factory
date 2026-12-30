@@ -50,7 +50,7 @@ In **Settings → Plugins**, search for **Software Factory**, select `leonkou.so
 
 Check for `/usr/bin/python3` (3.9+), SQLite JSON1, timezone data, Git and bubblewrap with working namespaces. The runtime needs a writable local filesystem and the Orca plugin service. Upgrades and restores use `renameat2`. The CLI task below skips the browser downloads. The handoff directory must support hard links.
 
-Dispatch tests the task directory before calling a model. If the directory or hard-link check fails, use the path and error code to fix access, then retry dispatch. If publication fails after verification, the task shows `HANDOFF_BLOCKED`. Restore hard-link support and choose **Prepare handoff** to reuse the accepted candidate and its development attempt. Run **Verify** first if verification evidence changed.
+Dispatch tests the task directory before calling a model. If the directory or hard-link check fails, use the path and error code to fix access, then retry dispatch. If publication fails after verification, the task shows `HANDOFF_BLOCKED`. Restore hard-link support and choose **Prepare handoff** to reuse the accepted candidate and its development attempt. Run **Verify** first if verification evidence changed. If SQLite is busy, wait for the writer to finish and check the task again. A completed handoff is already recorded. For an interrupted lease, use **Recover leases** after expiry and retry **Prepare handoff**.
 
 In **Agents & skills**, choose one setup for a fresh site. Model calls can share project context with your provider and incur charges.
 
@@ -136,7 +136,7 @@ Use an authorized run to send a read-only challenge. The receipt checks the run,
 
 **Decisions** opens a local Factory terminal after confirmation. Enter the operation and ID yourself. Recording a completed merge requires time-limited approval. The managed repository’s HEAD must match the merge commit, and its tree must match the accepted tree. A merge commit must have the approved base and candidate as parents. A squash commit must have the approved base as its parent and a verified, linked PR.
 
-You can reconfirm from the approval terminal in either checkout. The factory rechecks the owner, scope and evidence. Close terminals and finish active jobs in both worktrees before **Sync** or registration. Each write requires idle worktrees.
+You can reconfirm from the approval terminal in either checkout. The factory rechecks the owner, scope and evidence. Close terminals and finish active jobs in both worktrees before **Sync** or registration. Each write requires idle worktrees. Registration checks the primary checkout, managed copy and task worktree again after the host responds. If a branch, checkout or claim changed, preserve local work and restore the approved checkout before retrying. If the primary branch advanced upstream, run **Sync** and review the new registration request.
 
 </details>
 

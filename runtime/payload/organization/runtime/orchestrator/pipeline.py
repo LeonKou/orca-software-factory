@@ -3,12 +3,14 @@ import json
 import os
 import platform
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
 from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, digest, encode, file_text,
                   git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
-from scheduler.queueing import (approved, check_dependencies, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
+from scheduler.queueing import (accepted_evidence, approved, check_dependencies, claim, execution_guard,
+                                fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
 from decisions import supersede_handoff
 from gates.driver import identity, verify_code
@@ -37,6 +39,8 @@ def scope(item,merged=None):
     c = validate(json.loads(item['contract']))
     repo = project(item['project'])['root']
     require(workspace.resolve()==workspace and git(workspace,'rev-parse','--show-toplevel')==str(workspace),'工作区不符')
+    require(git(workspace,'rev-parse','--path-format=absolute','--git-common-dir')==
+            git(repo,'rev-parse','--path-format=absolute','--git-common-dir'),'工作区仓库不符')
     require(git(workspace,'branch','--show-current')==branch(item),'分支不符')
     require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'show','-s','--format=%P','HEAD')==item['base'],'版本不符')
     head=git(repo,'rev-parse','HEAD')
@@ -332,6 +336,8 @@ def handoff(t,*,recheck=False,delivery_guard=None,nonce=None):
         if retry:
             execution_guard(item,db)
             check_dependencies(t,db)
+        if item['status']=='VERIFYING':
+            require(nonce,'请等待当前交接或恢复过期租约')
         if nonce:
             lease(db,t,nonce)
         report=gates(t,db=db,rebuild=True)
@@ -355,13 +361,15 @@ def handoff(t,*,recheck=False,delivery_guard=None,nonce=None):
         if recovery and previous.get('recovery')!=recovery['previousEvidence']:
             backup=folder/('recovery-'+digest(recovery['previousEvidence'])[:16])
             preserve_delivery(folder,backup,recovery.get('originals',current))
-        elif (previous and previous['files']!=current) or (not previous and (current or state.get('merged'))):
+        elif (previous and previous['files']!=current) or (not previous and state.get('merged')):
             # A direct handoff must not restore a damaged signed manifest and
             # thereby make an old registration approval usable again.
             if state.get('merged') and state['paths']['evidence']==report['evidence'] and (
                     current.get('notes.json')!=state.get('notes') or current.get('change.patch')!=notes['patch']):
                 raise Refused('需通过同步重新验证交接工件')
             preserve_delivery(folder,folder/uid('superseded'),current)
+        # After a rolled-back first publication, reuse every already complete
+        # file. The exclusive publisher preserves any different late arrival.
         publish_delivery_file(folder/'change.patch',patch)
         publish_delivery_file(folder/'notes.json',notes)
         require(gates(t,db=db,rebuild=True)==report,'交付版本变化')
@@ -374,8 +382,39 @@ def handoff(t,*,recheck=False,delivery_guard=None,nonce=None):
         if nonce or retry:
             if nonce:
                 lease(db,t,nonce)
+            else:
+                execution_guard(item,db)
             transition(db,t,'READY_FOR_HANDOFF','release','本地交付包已生成，未合并',str(folder))
         return str(folder)
+
+
+def committed_delivery(item,db):
+    t=item['id']
+    report=gates(t,db=db)
+    published=last_delivery(item,db)
+    require(report['result']=='PASS' and published.get('files')==report.get('delivery') and
+            published.get('evidence')==report['evidence'],'交接记录或工件已变化，请复核后重试')
+    return item
+
+
+def reconcile_run(item,nonce,exc):
+    # A commit may have succeeded even when the caller lost its receipt.
+    # Reopen SQLite before classifying the failure, and touch only this lease.
+    t=item['id']
+    with transaction() as db:
+        current=task(t,db)
+        if not rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
+            if current['status']=='READY_FOR_HANDOFF' and current['attempt']==item['attempt'] and current['head']==item['head']:
+                return committed_delivery(current,db)
+            return
+        evidence=accepted_evidence(db,current)
+        if evidence:
+            reason=str(exc)[:360]
+            if isinstance(exc,sqlite3.Error):
+                reason='交接事务未提交，请检查数据库后重试交接。'+reason
+            transition(db,t,'HANDOFF_BLOCKED','release',reason,evidence)
+        else:
+            fail(db,t,type(exc).__name__+' '+str(exc)[:300],actor='scheduler',pause='预算' in str(exc) or 'BUDGET' in str(exc))
 
 
 def run(t,night=False,cutoff=None):
@@ -392,7 +431,7 @@ def run(t,night=False,cutoff=None):
         while not stop.wait(15):
             try:
                 heartbeat(t,nonce)
-            except Refused:
+            except (Refused,sqlite3.Error):
                 return
     thread=threading.Thread(target=keepalive,daemon=True)
     thread.start()
@@ -406,22 +445,17 @@ def run(t,night=False,cutoff=None):
             else:
                 return fail(db,t,encode(verdict),actor='reviewer',pause=verdict['result']=='NEEDS_HUMAN')
         evidence=verify(item)
-        with transaction() as db:
-            lease(db,t,nonce)
-            if evidence['result']!='PASS' or verdict['result']!='PASS':
-                return fail(db,t,'IMPLEMENTATION_ERROR '+evidence.get('error','审查未通过'),evidence['artifact_path'])
-        try:
-            handoff(t,nonce=nonce)
-        except (Refused,OSError) as exc:
+        if evidence['result']!='PASS':
             with transaction() as db:
-                if rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
-                    transition(db,t,'HANDOFF_BLOCKED','release',str(exc)[:360],evidence['artifact_path'])
-            raise
+                lease(db,t,nonce)
+                return fail(db,t,'IMPLEMENTATION_ERROR '+evidence.get('error','审查未通过'),evidence['artifact_path'])
+        handoff(t,nonce=nonce)
         return task(t)
     except Exception as exc:
-        with transaction() as db:
-            if rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
-                fail(db,t,type(exc).__name__+' '+str(exc)[:300],actor='scheduler',pause='预算' in str(exc) or 'BUDGET' in str(exc))
+        stop.set()
+        committed=reconcile_run(item,nonce,exc)
+        if committed:
+            return committed
         raise
     finally:
         stop.set()

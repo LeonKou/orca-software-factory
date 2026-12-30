@@ -231,6 +231,14 @@ def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
     return result
 
 
+def accepted_evidence(db,item):
+    if item['status']!='VERIFYING':
+        return None
+    latest=rows("""SELECT id,result FROM evidence WHERE project=? AND task=? AND attempt=? AND revision=?
+                   ORDER BY at DESC,rowid DESC LIMIT 1""",item['project'],item['id'],item['attempt'],item['head'],db=db)
+    return latest[0]['id'] if latest and latest[0]['result']=='PASS' else None
+
+
 def recover():
     with transaction() as db:
         result=[]
@@ -242,8 +250,7 @@ def recover():
             info={'exists':path.exists(),'revision':None,'dirty':None,'external':'禁止远程操作'}
             if (path/'.git').exists():
                 info.update(revision=git(path,'rev-parse','HEAD'),dirty=bool(git(path,'status','--porcelain')))
-            if current['status']=='VERIFYING' and rows("""SELECT id FROM evidence WHERE task=? AND attempt=?
-                    AND revision=? AND result='PASS'""",t,current['attempt'],current['head'],db=db):
+            if accepted_evidence(db,current):
                 state=transition(db,t,'HANDOFF_BLOCKED','scheduler','验收后租约中断，请核对证据并重试交接',info)
             else:
                 state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
