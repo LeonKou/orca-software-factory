@@ -21,7 +21,7 @@ LIMIT=16*1024*1024
 
 def documents(source):
     path=Path(source)
-    require(path.name.casefold() not in EXCLUDED,'libraryPath')
+    require(not EXCLUDED.intersection(part.casefold() for part in path.parts),'libraryPath')
     require(path.is_absolute() and path.resolve()==path and path!=Path('/'),'libraryPath')
     files={}
     seen=set()
@@ -47,6 +47,7 @@ def documents(source):
     if path.is_dir():
         # fwalk anchors each read to its open parent, even if a directory is renamed.
         for base,dirs,names,fd in os.fwalk(path,follow_symlinks=False):
+            dirs[:]=[d for d in dirs if d.casefold() not in EXCLUDED]
             for name in dirs+names:
                 info=os.stat(name,dir_fd=fd,follow_symlinks=False)
                 folder=stat.S_ISDIR(info.st_mode)

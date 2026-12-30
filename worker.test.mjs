@@ -75,6 +75,10 @@ test('initializes from shipped files in an empty data directory without fetching
     await writeFile(join(source,'SKILL.md'),skill('review-scope'))
     await writeFile(join(skipped,'SKILL.md'),skill('other-name'))
     await writeFile(join(alias,'SKILL.md'),skill('MAGPIE-SESSIONS'))
+    const nested=join(skipped,'nested')
+    await mkdir(nested)
+    await writeFile(join(nested,'SKILL.md'),skill('nested'))
+    assert.throws(()=>library('preview',{path:nested}))
     const entries=library('preview',{path})
     assert.deepEqual(entries.map(entry=>entry.name),['review-scope'])
     const request={path,name:'review-scope',roles:['reviewer'],trigger:'retry',reviewed:true,sha256:entries[0].sha256}

@@ -58,10 +58,23 @@ def matching(trees,branch):
     return found[0] if found else None
 
 
+def unclaimed(state,tree):
+    # The site-wide ADE lock serializes claims across projects, including aliases of one checkout.
+    # An interrupted create reserves the branch until its instance can be reconciled.
+    for path in (ROOT/'projects').glob('*/tasks/*.ade.json'):
+        require(path.resolve()==path,'registryConflict')
+        other=read(path)
+        if other['task']==state['task'] or other.get('removed'):
+            continue
+        if other['repo']==state['repo']:
+            require(other.get('instance')!=tree['instance'] and other['branch']!=state['branch'],'treeClaimed')
+
+
 def attach(item,record,state,trees,op):
     branch=state['branch']
     tree=matching(trees,branch)
     if not tree and op=='create' and 'instance' not in state:
+        unclaimed(state,dict(instance='pending'))
         root=Path(state['path'])
         require(not git(root,'branch','--list',branch) and not git(root,'branch','-r','--list','origin/'+branch),'registryConflict')
         require(not host.github(state['repository'],'/git/matching-refs/heads/'+quote(branch,safe='/')),'registryConflict')
@@ -71,6 +84,8 @@ def attach(item,record,state,trees,op):
                   '--base-branch',state['default'],'--branch',branch,'--setup','skip','--no-parent','--comment',state['intent'])
         tree=matching(host.worktrees(state['repo']),branch)
     require(tree and not tree['main'] and not tree['archived'] and tree['instance'],'treeMissing')
+    require(not tree['occupied'],'treeBusy')
+    unclaimed(state,tree)
     if state.get('owned'):
         require(tree['comment']==state['intent'],'registryConflict')
     else:
@@ -143,14 +158,13 @@ def manage(op,params):
         return checkpoint(item,record,state,'removed-observed')
     tree=attach(item,record,state,trees,op)
     folder=Path(tree['path'])
-    if op in ('create','adopt'):
-        checkpoint(item,record,state,op)
-        return dict(state,occupied=tree['occupied'],active=tree['active'])
-    require(not tree['occupied'],'treeBusy')
     head=clean_tree(folder,ignored=True)
     git(folder,'merge-base','--is-ancestor',item['base'],head)
     upstream=git(folder,'for-each-ref','--format=%(upstream:short)','refs/heads/'+branch)
     require(not upstream or upstream=='origin/'+branch,'upstreamChanged')
+    if op in ('create','adopt'):
+        checkpoint(item,record,state,op)
+        return dict(state,occupied=tree['occupied'],active=tree['active'])
     if op=='resume':
         return dict(state,current=head,verified=head==item['head'],upstream=upstream,dependents=dependencies(item))
     if op=='prepare':
@@ -158,7 +172,7 @@ def manage(op,params):
         require(head in (item['base'],item['head']) and not upstream,'unpublished')
         git(folder,'-c','protocol.file.allow=always','fetch','--no-tags','--no-recurse-submodules',str(clone),item['head'])
         require(clean_tree(folder,True)==head and git(folder,'rev-parse','FETCH_HEAD')==item['head'],'staleReview')
-        git(folder,'merge','--ff-only','--no-edit',item['head'])
+        git(folder,'merge','--ff-only','--no-overwrite-ignore','--no-autostash','--no-edit',item['head'])
         require(clean_tree(folder,True)==item['head'],'staleReview')
         return checkpoint(item,record,state,'prepared')
     require(item['head']==head and item['status'] in ('READY_FOR_HANDOFF','DONE'),'staleReview')
@@ -198,15 +212,26 @@ def manage(op,params):
     require(state['checks']['pr']==number and state['checks']['base']==item['base'],'staleReview')
     result=merged(root,state,proof)
     require(tip==git(root,'rev-parse','FETCH_HEAD'),'baselineChanged')
+    keys=('pr','head','reviewers','reviewIds','checks','statuses')
+    changed=any(proof[k]!=state['checks'][k] for k in keys)
+    if changed:
+        scope=dict(state,newEvidence={k:proof[k] for k in keys},observedMerge=result)
+        pending=approval(item,'reconfirm',scope)
+        if pending:
+            return pending
+        state['checks'].update(scope['newEvidence'])
+        checkpoint(item,record,state,'reconfirmed')
     if op=='sync':
-        require(not main['occupied'] and local==clean_tree(root),'treeBusy')
-        git(root,'merge','--ff-only','--no-edit',tip)
+        require(not main['occupied'] and local==clean_tree(root,ignored=True),'treeBusy')
+        require(clean_tree(clone,ignored=True) in (item['base'],result['commit']),'baselineChanged')
+        require(matching(host.worktrees(row['repo']),default)==main,'treeBusy')
+        git(root,'merge','--ff-only','--no-overwrite-ignore','--no-autostash','--no-edit',tip)
         require(clean_tree(root)==tip,'baselineChanged')
         state.update(merged=result,synced=tip)
         checkpoint(item,record,state,op)
-        require(clean_tree(clone) in (item['base'],result['commit']),'baselineChanged')
         git(clone,'fetch','--no-tags','--no-recurse-submodules',str(root),result['commit'])
-        git(clone,'merge','--ff-only','--no-edit',result['commit'])
+        require(clean_tree(clone,ignored=True) in (item['base'],result['commit']),'baselineChanged')
+        git(clone,'merge','--ff-only','--no-overwrite-ignore','--no-autostash','--no-edit',result['commit'])
         from orchestrator.closure import request_record
         return dict(state,recordApproval=request_record(t))
     require(item['status']=='DONE' and state.get('merged')==result and local==tip==state.get('synced'),'mergeMissing')
@@ -236,6 +261,7 @@ def manage(op,params):
     require(host.supports_keep_branch(),'hostScope')
     now=matching(host.worktrees(row['repo']),branch)
     require(now==tree and clean_tree(folder,ignored=True)==head and not dependencies(item),'treeBusy')
+    unclaimed(state,now)
     checkpoint(item,record,dict(state,removing=True),'remove-intent')
     receipt=host.orca('worktree','rm','--worktree','id:'+tree['id'])
     require(receipt.get('branchDeleted') is False and not folder.exists() and

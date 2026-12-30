@@ -124,7 +124,8 @@ def reviews(repo,number,branch,default,head):
     require(runs['check_runs'] or statuses['statuses'],'checksMissing')
     require(all(r['head_sha']==head and r['conclusion']=='success' for r in runs['check_runs']) and
             all(s['state']=='success' for s in statuses['statuses']),'checksMissing')
-    return dict(pr=number,url=pr['html_url'],reviewers=sorted(valid),checks=sorted(r['id'] for r in runs['check_runs']),
+    return dict(pr=number,url=pr['html_url'],reviewers=sorted(valid),
+                reviewIds=sorted(votes[name]['id'] for name in valid),checks=sorted(r['id'] for r in runs['check_runs']),
                 statuses=sorted(s['id'] for s in statuses['statuses']),base=pr['base']['sha'],head=head,
                 merge=pr['merge_commit_sha'] if pr['merged'] else None,mergeable=pr.get('mergeable_state'))
 

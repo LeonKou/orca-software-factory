@@ -46,6 +46,7 @@ def git_proof(repo,item,commit):
         from adapters.orca_projects import reviews
         proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
         require(proof['merge']==commit and proof['reviewers'],'mergeMissing')
+        require(all(proof[k]==state['checks'][k] for k in ('reviewers','reviewIds','checks','statuses')),'staleReview')
     else:
         require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')
     tree=git(repo,'rev-parse',commit+'^{tree}')
