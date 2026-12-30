@@ -9,11 +9,13 @@ from scheduler.queueing import execution_guard
 from adapters import bridge
 
 
-def invoke(role, p, goal, context, t=None, deadline=None):
+def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
     roles=config('agents.json')
     require(role in roles,'角色未注册')
     from library import supplement
-    packet=clean(dict(project=p,goal=goal,context=supplement(role,goal,context)))
+    # Select once from the raw goal, before any transport-specific formatting.
+    context=supplement(role,user_goal,context)
+    packet=clean(dict(project=p,goal=goal,context=context))
     require(len(encode(packet))<70000,'输入包超过 70k 字符')
     policy=read(ORG/'agents'/role/'TOOLS.yaml')
     effort=config('models.yaml')['effort'][policy['model']]
@@ -43,6 +45,7 @@ def invoke(role, p, goal, context, t=None, deadline=None):
         if t:
             bound_task=task(t,db)
             item=execution_guard(bound_task,db)
+            require(user_goal==json.loads(item['contract'])['goal'],'任务目标与合同不一致')
             require(item['project']==p and item['status'] in ('IN_PROGRESS','CODE_REVIEW','VERIFYING','READY_FOR_HANDOFF'),'任务不可运行')
             require(count('task=?',t)<limits['task']['max_calls'],'任务调用预算已用尽')
             deadline=min(item['deadline'],deadline or item['deadline'])

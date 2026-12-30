@@ -71,7 +71,7 @@ test('initializes from shipped files in an empty data directory without fetching
     const skipped=join(path,'Magpie-Sessions')
     const alias=join(path,'other')
     for (const dir of [source,skipped,alias])await mkdir(dir,{recursive:true})
-    const skill=name=>'---\nname: '+name+'\nlicense: MIT\ndescription: Check retries\n---\nCheck duplicate writes.'
+    const skill=(name,version='1')=>'---\nname: '+name+'\nversion: '+version+'\nlicense: MIT\ndescription: Check retries\n---\nCheck duplicate writes.'
     await writeFile(join(source,'SKILL.md'),skill('review-scope'))
     await writeFile(join(skipped,'SKILL.md'),skill('other-name'))
     await writeFile(join(alias,'SKILL.md'),skill('MAGPIE-SESSIONS'))
@@ -89,12 +89,31 @@ test('initializes from shipped files in an empty data directory without fetching
     assert.deepEqual(library('match',{role:'reviewer',goal:'Adjust a comma'}),[])
     await writeFile(join(source,'SKILL.md'),skill('review-scope')+' Changed')
     assert.throws(()=>library('install',request))
+    const replace=async (version,body,previous)=>{
+      await writeFile(join(source,'SKILL.md'),skill(request.name,version)+body)
+      const preview=library('preview',{path,name:request.name})
+      return library('install',{...request,sha256:preview.sha256,previous})
+    }
+    const second=await replace('2',' New text.',added.seal)
+    await assert.rejects(replace('1',' Different contents.',second.seal),error=>error.stdout.includes('libraryConflict'))
+    assert.deepEqual(library('list'),[second])
+    assert.deepEqual(await replace('1','',second.seal),added)
     library('remove',{name:added.name,previous:added.seal})
     assert.deepEqual(library('list'),[])
   } finally {
     await rm(temporary,{recursive:true,force:true})
   }
 })
+
+for (const strategy of ['merge','squash']) {
+  test('requires current evidence before sync and registration for '+strategy, () => {
+    if (process.platform !== 'linux' || process.arch !== 'x64') return
+    const script=fileURLToPath(new URL('./.github/handoff_test.py',import.meta.url))
+    execFileSync('/usr/bin/python3',['-I','-B',script,strategy],{
+      env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}
+    })
+  })
+}
 
 test('reports a missing snapshot with no filesystem setting', async () => {
   const worker = await mountWorker(main, { host: mockHost({ settings:{factoryRoot:''} }) })

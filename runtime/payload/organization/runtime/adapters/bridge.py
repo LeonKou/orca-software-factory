@@ -35,11 +35,10 @@ def bindings(cfg):
 
 def packet(cfg,role,project,task,instance,goal,context,timeout):
     from capabilities import role_skill, guidance
-    from library import supplement
     skill=config('role-skills.json')[role]
     return clean(dict(protocol=1,op='invoke',request=instance,project=project,task=task,role=role,
         bot=bindings(cfg)[role],skill_sha256=skill['sha256'],skill=role_skill(role),
-        system=(ORG/'agents'/role/'SYSTEM.md').read_text()+guidance(role),goal=goal,context=supplement(role,goal,context),
+        system=(ORG/'agents'/role/'SYSTEM.md').read_text()+guidance(role),goal=goal,context=context,
         deadline=time.time()+timeout,tools=[],fresh_context=True))
 
 
@@ -120,7 +119,9 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
     require(sum(r['project']==project for r in sent)+one('SELECT count(*) n FROM agent_instances WHERE project=? AND started>=?',project,daily)['n']<limits['project']['max_calls_day'],'项目调用预算已用尽')
     role_skill(role)
     probe(cfg,read_only)
-    req=packet(cfg,role,project,None,uid('native'),goal,{} if read_only else context(project),1200)
+    from library import supplement
+    payload={} if read_only else supplement(role,goal,context(project))
+    req=packet(cfg,role,project,None,uid('native'),goal,payload,1200)
     body='请仅使用本次输入包附带的 factory-'+role+' 技能。只处理输入数据，禁止调用项目工具或执行写操作。通过原线程回复纯 JSON，保留 protocol, request, project, task, role, bot, skill_sha256，附 status=OK, tools=[], thread=新会话标识, result=文本。\n'+encode(req)
     if read_only:
         require(project=='portable-probe' and info(project)['root']==str(ROOT/'examples'/project),'原生探测只接受空白自有项目 portable-probe')

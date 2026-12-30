@@ -94,6 +94,7 @@ const dictionary = {
  "ade_review":["Check independent review and CI", "核对独立评审与 CI", "独立レビューと CI を確認", "독립 검토 및 CI 확인"],
  "ade_merge":["Request owner merge handoff", "请求主人批准合并交接", "マージ引継ぎを申請", "소유자 병합 승인 요청"],
  "ade_sync":["Verify merge and sync", "验明合并并同步", "マージを検証して同期", "병합 검증 및 동기화"],
+ "ade_abandon":["Release cancelled task claim (keep files)", "放弃已取消任务的认领并保留文件", "取消済みタスクの占有を解除しファイルを保持", "취소한 작업의 점유 해제 및 파일 보존"],
  "ade_archive":["Approve archive", "申请归档", "保管を申請", "보관 승인 요청"],
  "ade_preview":["Preview cleanup", "预览清理", "削除をプレビュー", "정리 미리보기"],
  "ade_remove":["Remove owned worktree", "移除自有工作树", "所有する作業ツリーを削除", "소유 작업 트리 제거"],
@@ -163,8 +164,8 @@ const dictionary = {
  sourceLabel:['Existing tool directory · absolute path','已有工具目录绝对路径','既存ツールの絶対パス','기존 도구 폴더 절대 경로'],
  install:['Check / retry setup','检查 / 重试安装','確認・再試行','확인 / 재시도'],attach:['Attach read-only','只读接管','読み取り専用で接続','읽기 전용 연결'],detach:['Use managed factory','切换到托管工厂','管理下の工場へ戻る','관리 공장으로 전환'],site:['Factory root','工厂根目录','工場のルート','공장 루트 경로'],
  confirm:['Confirm operation','确认操作','操作の確認','작업 확인'],proceed:['Continue','继续','続行','계속'],back:['Cancel','取消','戻る','취소'],close:['Close','关闭','閉じる','닫기'],
- import:['Clone & register','克隆并注册','複製して登録','복제 및 등록'],projectPath:['Local Git repository · absolute path','本地 Git 仓库绝对路径','ローカル Git リポジトリの絶対パス','로컬 Git 저장소 절대 경로'],projectId:['Project ID','项目编号','プロジェクト ID','프로젝트 ID'],
- cloneNote:['Copies committed files into plugin storage. Your source stays separate.','将已提交版本克隆至插件存储，原项目独立保留。','コミット済みの内容を専用領域に複製します。元のプロジェクトは保持されます。','커밋된 버전을 플러그인에 복제합니다. 원본은 유지됩니다.'],
+ import:['Import or refresh','导入或刷新','取込または更新','가져오기 또는 새로 고침'],projectPath:['Local Git repository · absolute path','本地 Git 仓库绝对路径','ローカル Git リポジトリの絶対パス','로컬 Git 저장소 절대 경로'],projectId:['Project ID','项目编号','プロジェクト ID','프로젝트 ID'],
+ cloneNote:['Reimport the same ID and path to fast-forward an idle managed copy. Finish or cancel pending tasks first.','使用同一编号和路径重新导入，可快进空闲托管副本。请先完成或取消在途任务。','同じ ID とパスで再取込すると待機中の複製を早送りします。先にタスクを完了または取り消してください。','같은 ID와 경로를 다시 가져와 유휴 복제본을 갱신합니다. 먼저 진행 중인 작업을 완료하거나 취소하세요.'],
  contract:['Frozen contract · JSON','冻结合同 · JSON','確定した契約 · JSON','확정 계약 · JSON'],enqueue:['Freeze & enqueue','冻结并入队','確定して登録','확정 및 등록'],
  tools:['Verified tool files','已校验工具文件','検証済みツールファイル','검증된 도구 파일'],skills:['Role skills','角色技能','ロールスキル','역할 스킬'],
  botGuide:['Discover local bots first. Review unique matches. For missing roles, paste the proposals into an Orca bot chat and approve each card. Each request includes the verified role skill. Bot homes stay user-owned.','请先发现现有 Bot 并核对唯一匹配。缺少角色时，将提议粘贴到 Orca Bot 聊天，逐张确认。每个请求自带校验过的角色技能，Bot 家目录由用户管理。','ローカル Bot を確認し、不足するロールだけ Bot チャットに貼り付けて個別に承認します。各リクエストは検証済みのスキルを含みます。','로컬 Bot을 검색하고 누락된 역할만 Bot 채팅에 붙여넣어 개별 승인하세요. 요청마다 검증된 스킬을 포함합니다.'],
@@ -622,7 +623,7 @@ function projectPanel(){
   const work=block('ade')
   work.append(element('p',translate('adeNote')))
   const op=field(work,'adeOp','','select')
-  for(const name of 'inventory inspect register create adopt resume prepare submit review merge sync archive preview remove remote-delete history'.split(' ')){
+  for(const name of 'inventory inspect register create adopt resume prepare submit review merge sync abandon archive preview remove remote-delete history'.split(' ')){
     op.add(new Option(translate('ade_'+name),name))
   }
   const task=field(work,'adeTask','','select')

@@ -142,6 +142,7 @@ def public(row):
 
 
 def selected(role,goal):
+    require(isinstance(goal,str) and role in config('agents.json'),'mapping')
     active=[]
     for history in registry().values():
         row=history[-1]
@@ -152,9 +153,7 @@ def selected(role,goal):
 
 
 def supplement(role,goal,context):
-    contract=context.get('contract') if isinstance(context,dict) else None
-    subject=goal+' '+str(contract.get('goal','') if isinstance(contract,dict) else '')
-    matches=selected(role,subject)
+    matches=selected(role,goal)
     if not matches:
         return context
     return dict(input=context,reference_material=[dict(name=r['name'],sha256=r['sha256'],material=r['text']) for r in matches])
@@ -170,7 +169,6 @@ def operate(op,params):
         if op=='list':
             return [public(h[-1]) for h in data.values()]
         if op=='match':
-            require(params['role'] in config('agents.json'),'mapping')
             return [public(r) for r in selected(params['role'],params['goal'])]
         history=data.get(name,[])
         previous=history[-1]['seal'] if history else ''
@@ -190,6 +188,10 @@ def operate(op,params):
             require(2<=len(trigger)<=100,'libraryMetadata')
             row.update(roles=sorted(set(roles)),trigger=trigger)
             row['seal']=digest(row)
+            if row['version']:
+                for previous_row in history:
+                    if previous_row['source']==row['source'] and previous_row['version']==row['version']:
+                        require(previous_row['sha256']==row['sha256'],'libraryConflict')
             if history and history[-1]==row:
                 return public(row)
             for other,records in data.items():

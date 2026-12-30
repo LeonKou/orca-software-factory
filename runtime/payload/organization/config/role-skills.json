@@ -1,8 +1,8 @@
 {
   "commander": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-commander",
-    "sha256": "f8d04776ab9026acd712ae00f5ade9da262904a0598993fb5a0baf5d2e38a012",
+    "sha256": "b126be2b8d9184110196b625cecb411de853b1aa5acda970b75af91213a90e59",
     "probe": "org-status",
     "tools": [
       "org-init",
@@ -22,13 +22,14 @@
       "weekly-report"
     ],
     "previous": [
-      "f307ce5bac1126f604399742628476851214b57f51373f714015e746954903d0"
+      "f307ce5bac1126f604399742628476851214b57f51373f714015e746954903d0",
+      "f8d04776ab9026acd712ae00f5ade9da262904a0598993fb5a0baf5d2e38a012"
     ]
   },
   "portfolio": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-portfolio",
-    "sha256": "23bcde6e4178292273e978f4ebc6e30adc3ffb88a3723b8603624d016cfb66ed",
+    "sha256": "cc7481b9b1d8ede8b0bd0edb993b323dfdece89fbcd186c9b7c5c825dc92ec93",
     "probe": "portfolio",
     "tools": [
       "project-new",
@@ -42,13 +43,14 @@
       "portfolio"
     ],
     "previous": [
+      "23bcde6e4178292273e978f4ebc6e30adc3ffb88a3723b8603624d016cfb66ed",
       "672c03033916d0062585b9152029b18830d75a045dda22c74846f0c8c33f744c"
     ]
   },
   "secretary": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-secretary",
-    "sha256": "18529dcbe4a8adf365c6bfd11b78ec8237ba95e90adf5b23f5e87d6aab2b4ad5",
+    "sha256": "adcf901f4c7a7864a6181ac08bcd6886cdec6ca428c1eb9acc204c8d02008955",
     "probe": "decisions",
     "tools": [
       "decisions",
@@ -56,26 +58,28 @@
       "reject"
     ],
     "previous": [
+      "18529dcbe4a8adf365c6bfd11b78ec8237ba95e90adf5b23f5e87d6aab2b4ad5",
       "bd94814c40de8c834796b35d222f788a88edfe249b99ea1954c0d7fc20e7746a"
     ]
   },
   "product": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-product",
-    "sha256": "348f9efbfe2a45cb84a7122febd83aa55aef34322bd9e5f0cc99d05c877a03a6",
+    "sha256": "5c879fe462e7cc609857912b21185e7ee5268899e6c1605bdccaf03269c0dcf6",
     "probe": "feature-map",
     "tools": [
       "product",
       "feature-map"
     ],
     "previous": [
-      "316a7f342de62eac6cfcb2f80a6328da0cb5a0185c157ace126ac5b77326b5b0"
+      "316a7f342de62eac6cfcb2f80a6328da0cb5a0185c157ace126ac5b77326b5b0",
+      "348f9efbfe2a45cb84a7122febd83aa55aef34322bd9e5f0cc99d05c877a03a6"
     ]
   },
   "architect": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-architect",
-    "sha256": "c1c0b315b104fa985fe32ff22fb0f484c7d9b85af002ee2870491ee3733cddb3",
+    "sha256": "5b6795effc547ac99fbe1c82c6994db33f4d0d73fa950c26350f4800de26650a",
     "probe": "how",
     "tools": [
       "how",
@@ -85,25 +89,27 @@
       "breakdown"
     ],
     "previous": [
-      "316847aec2af5cdf87c491e436af69de269c008adac6d3b2e09864ec5e51cd72"
+      "316847aec2af5cdf87c491e436af69de269c008adac6d3b2e09864ec5e51cd72",
+      "c1c0b315b104fa985fe32ff22fb0f484c7d9b85af002ee2870491ee3733cddb3"
     ]
   },
   "research": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-research",
-    "sha256": "3e87c455bfde3188033cf5c025a530a11106ad4e5eecd8e076cecfacd1407972",
+    "sha256": "5ac6b2deb14a880f41a4e18850cd7f2b401dcc728e435f4e8f2fb8f63268dc1f",
     "probe": "research",
     "tools": [
       "research"
     ],
     "previous": [
+      "3e87c455bfde3188033cf5c025a530a11106ad4e5eecd8e076cecfacd1407972",
       "e2af7ec96007da9de4064e4005cbfa0bdebb5d40b273850b9671b49c442bd6dc"
     ]
   },
   "builder": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-builder",
-    "sha256": "7f7864c4141972c86ad57472c8ff50907be93ecbf6d02dee47a1489367b51881",
+    "sha256": "46ac88eb338babd624545fe32587d16185f82c9f453b58b6fec680ef8db52c1f",
     "probe": "build",
     "tools": [
       "build",
@@ -112,26 +118,28 @@
       "integrate"
     ],
     "previous": [
-      "68c4e4ca6d399fb2fdc18227c39fc12628941f0992a4ebab384cf3cf91172823"
+      "68c4e4ca6d399fb2fdc18227c39fc12628941f0992a4ebab384cf3cf91172823",
+      "7f7864c4141972c86ad57472c8ff50907be93ecbf6d02dee47a1489367b51881"
     ]
   },
   "reviewer": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-reviewer",
-    "sha256": "908b7342fb8371123f3ae5a01c3f3479e267253c924df5ea4971e61daa349f03",
+    "sha256": "d53597bf741c093e61ef64701364bb1f04eff91ccdac1c1815b766f25d9c31dd",
     "probe": "review",
     "tools": [
       "review",
       "critique"
     ],
     "previous": [
-      "75e48e9d62fc2f233100dfd66f540f88e16ca9622a2977628db9c961925dd07d"
+      "75e48e9d62fc2f233100dfd66f540f88e16ca9622a2977628db9c961925dd07d",
+      "908b7342fb8371123f3ae5a01c3f3479e267253c924df5ea4971e61daa349f03"
     ]
   },
   "verifier": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-verifier",
-    "sha256": "b04151a94971e2f84587009166e103244c71322869c8a25ac31c0fa27143f73e",
+    "sha256": "c0ff0f17121146341a60ebf26ae6320360591819534b8e6c019036ef642fbc0e",
     "probe": "verify",
     "tools": [
       "test",
@@ -144,13 +152,14 @@
     "previous": [
       "2e1eb60392689be11c5e741bf6aecccbe29ef0c2540cc1e6c91e7e3ff15c462f",
       "69a5d7f5d4690c4266f247a32a65ff911f4485701cae8a13c8e0b822d1fe9e19",
+      "b04151a94971e2f84587009166e103244c71322869c8a25ac31c0fa27143f73e",
       "b4646db1b64936da6f135afe83abe6ad5b03e7048e27ed136d891bf5f28722c1"
     ]
   },
   "release": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-release",
-    "sha256": "9489f9609817f6a9410862da394510d0e449ee890f0d0b066c52fd95b03dd698",
+    "sha256": "d633c35acf2ef431f1551b989c1b5d2dd4380ef4934bf60b8ab082fc74dd67f4",
     "probe": "gate",
     "tools": [
       "gate",
@@ -159,13 +168,14 @@
       "rollback"
     ],
     "previous": [
+      "9489f9609817f6a9410862da394510d0e449ee890f0d0b066c52fd95b03dd698",
       "9a3c556bb7ce9ffa8f587d5df4e58be30c8d10f159fd9fc74d4c5183ef619b7a"
     ]
   },
   "learning": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-learning",
-    "sha256": "9ab64cced71c673108b66873f5d3d910b28ded1f4fa0aed90260af5ea720591d",
+    "sha256": "fadf26a3e658ab2f84ec0ee2bd1fba966663add3195e4bdc122b707282a83d5d",
     "probe": "assets",
     "tools": [
       "reflect",
@@ -175,13 +185,14 @@
       "assets"
     ],
     "previous": [
+      "9ab64cced71c673108b66873f5d3d910b28ded1f4fa0aed90260af5ea720591d",
       "be615c6d502a0934e77086c2da111363c0cc3ab65d6004dfca96348e40819e94"
     ]
   },
   "evolution": {
-    "version": "2026.12.30.1",
+    "version": "2026.12.30.2",
     "skill": "factory-evolution",
-    "sha256": "9f93972b2cc0b029319ba570e0a63523150419af508d4f578d770affd8c357ce",
+    "sha256": "4a8f724ab531da89d197cf29553ed570d4fd3df9f5378449980fa06ae46d1ecd",
     "probe": "benchmark",
     "tools": [
       "evolve",
@@ -190,7 +201,8 @@
       "upgrade"
     ],
     "previous": [
-      "65f2b4c8f9261bf80e6fbd2ee0a3372d747b8821e3ac888ffed2562c9917953f"
+      "65f2b4c8f9261bf80e6fbd2ee0a3372d747b8821e3ac888ffed2562c9917953f",
+      "9f93972b2cc0b029319ba570e0a63523150419af508d4f578d770affd8c357ce"
     ]
   }
 }

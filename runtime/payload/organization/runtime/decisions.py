@@ -42,8 +42,13 @@ def request(db,p,t,op,target,summary,reason):
     return did
 
 
+def approval_id(db,p,t,op,target,summary):
+    matches=rows("SELECT id FROM decisions WHERE project IS ? AND task IS ? AND operation=? AND target=? AND digest=? AND status='APPROVED' AND approved_by='Human Owner' AND expires>? AND conditions='' ORDER BY expires DESC LIMIT 1",p,t,op,target,summary,time.time(),db=db)
+    return matches[0]['id'] if matches else None
+
+
 def authorized(db,p,t,op,target,summary):
-    return bool(rows("SELECT id FROM decisions WHERE project IS ? AND task IS ? AND operation=? AND target=? AND digest=? AND status='APPROVED' AND approved_by='Human Owner' AND expires>? AND conditions=''",p,t,op,target,summary,time.time(),db=db))
+    return approval_id(db,p,t,op,target,summary) is not None
 
 
 def terminal_context():

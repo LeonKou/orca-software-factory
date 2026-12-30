@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'dcb3ab08dd9428233e3273c0384ddbae26a902506774ef379fbaed68740a7d1f'
-INDEX = '5c39c30db78bb89f38b461cc77042e46dacc741805f681de86b2ede4f41ce7c7'
+MANIFEST = '23c72f89e0889799cb0b1c30108d6f5aa7a53e24e7f0c5d2cd0566b16583f329'
+INDEX = '07385bc74f853b72a6ab996ca4cfee64c04e08a113322f15e70f8ab5dfbfcdb7'
 DEPLOY = 'f7638e4700af7dbba6cf161fcc79029a2ae7e229d335b2eb383568c5b16617bf'
 PUBLIC_PREVIOUS = {'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
              '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
@@ -286,9 +286,12 @@ def clone_project(root, project, source):
             run(*git,'-C',stage,'remote','remove','origin',text=True)
             stage.rename(dest)
     check(run(*git,'-C',dest,'config','factory.source',text=True)==str(origin),'projectPath')
-    cli(root,'project-register',project,dest)
+    registration=cli(root,'project-register',project,dest)
+    revision=run(root/'ai-org','ade','refresh',stdin=json.dumps(dict(project=project,path=str(origin))),cwd=root)
     cli(root,'project-audit',project)
-    return cli(root,'project-resume',project)
+    if registration['status']=='REGISTERED':
+        cli(root,'project-resume',project)
+    return dict(cli(root,'project-status',project),revision=revision)
 
 
 def native_binding(root):

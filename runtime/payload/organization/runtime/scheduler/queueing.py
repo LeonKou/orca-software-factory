@@ -104,6 +104,12 @@ def enqueue(c):
         root=Path(info['root'])
         require(git(root,'rev-parse','--show-toplevel')==str(root),'执行需已注册的 Git 根')
         base=git(root,'rev-parse','HEAD')
+        if root==ROOT/'examples'/p:
+            origin=git(root,'config','--local','--default','','--get','factory.source')
+            if origin:
+                branch=git(root,'branch','--show-current')
+                require(Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
+                        and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
         db.execute("INSERT INTO tasks(id,project,contract,status,priority,risk,base,created,updated) VALUES(?,?,?,'BACKLOG',?,?,?,?,?)",(t,p,encode(c),c['priority'],c['risk'],base,now,now))

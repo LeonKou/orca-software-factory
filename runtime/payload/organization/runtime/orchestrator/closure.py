@@ -2,7 +2,7 @@
 import json
 import re
 from core import digest, git, meta, one, project, read, require, task, transaction
-from decisions import authorized, request
+from decisions import approval_id, authorized, request
 from scheduler.queueing import transition
 from orchestrator.pipeline import gates
 
@@ -26,9 +26,9 @@ def binding(item,report,db):
     ref=git(repo,'symbolic-ref','HEAD')
     require(ref.startswith('refs/heads/') and not ref.startswith('refs/heads/ai/'),'目标须为独立基线分支')
     notes=meta(item['project'])/'releases'/t/item['head']/'notes.json'
-    evidence=one('SELECT a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
+    evidence=one('SELECT a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
     require(read(notes)['evidence']==report['evidence']==evidence['path'],'需重新生成当前交接清单')
-    review=one('SELECT instance,result FROM reviews WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
+    review=one('SELECT instance,result FROM reviews WHERE task=? AND attempt=? AND revision=? ORDER BY at DESC,rowid DESC LIMIT 1',t,item['attempt'],item['head'],db=db)
     require(review['result']=='PASS' and report['review'].endswith('/'+review['instance']+'.json'),'审查记录已更新')
     scope=[item['project'],t,item['version'],item['base'],item['head'],ref,digest(notes),review,evidence]
     managed=meta(item['project'])/'tasks'/(t+'.ade.json')
@@ -36,7 +36,11 @@ def binding(item,report,db):
     if managed.exists():
         state=read(managed)
         require(state.get('merged') and state.get('checks'),'mergeMissing')
-        scope.append([state['repository'],state['pr'],state['merged'],state['checks']])
+        from lifecycle import approved_handoff, artifacts, handoff_scope
+        observed=state['merged'] if state.get('handoff',{}).get('operation')=='reconfirm' else None
+        signed=handoff_scope(state,state['checks'],artifacts(item,report),observed)
+        require(approved_handoff(item,state,signed,db),'staleReview')
+        scope.append([state['repository'],state['pr'],state['merged'],state['checks'],state['handoff']])
     summary=digest(scope)
     return repo,'record-merge:'+ref,summary
 
@@ -76,7 +80,8 @@ def request_record(t):
     with transaction() as db:
         item=task(t,db)
         _,target,summary=current_binding(item,db)
-        did=request(db,item['project'],t,'policy',target,summary,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
+        args=(db,item['project'],t,'policy',target,summary)
+        did=approval_id(*args) or request(*args,'仅登记外部已完成的合并事实，须核对父提交及已验收文件树，压缩合并另核对托管平台记录。候选 '+item['head']+' 基线 '+item['base'])
         return dict(decision=did,target=target,digest=summary)
 
 

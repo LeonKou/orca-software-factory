@@ -10,8 +10,8 @@ description: 在 AI-Organization 中解释子系统、评估影响及冻结任�
 审查已派工任务时，先从 ./ai-org task 任务ID 获取 head 和 attempt，定位 workspaces/任务ID-尝试号 下的候选并核对 Git HEAD。报告使用提交 ID，文件 SHA256 单独标注。
 
 <!-- factory-practice -->
-c490b43c976660003b63b327009557c00ded42f86bed0278d24d46098cb28be2
-## ADE 协作规范 · 2026.12.30.1
+5f6819881cf2dab9108dbaf5382aaa2925932832de81b1e59a2844fc6c36ac8f
+## ADE 协作规范 · 2026.12.30.2
 
 正式项目由当前 ADE 管理。派工或恢复先核实主机、项目登记、远端身份、真实默认分支、现有工作树与任务占用。复用匹配项，同名异源暂停。项目根目录读取目标主机配置。按项目和版本或任务归档。
 

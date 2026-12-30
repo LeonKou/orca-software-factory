@@ -88,7 +88,7 @@ def analyze(cmd,p,goal,role=None):
     if cmd=='intent':
         packet['routes']=config('routing.yaml')
     prompt=SKILLS.get(cmd,{}).get('purpose','按职责评估。')+' 用户目标 '+goal+'。仅依据已提供事实，列出依据、边界、可执行步骤和可测验收标准。'
-    result=invoke(role,p,prompt,packet)
+    result=invoke(role,p,prompt,packet,user_goal=goal)
     return dict(result,path=save(meta(p)/'plans'/(result['instance']+'.md'),result['result']))
 
 
