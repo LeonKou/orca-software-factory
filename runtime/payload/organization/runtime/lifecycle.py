@@ -67,11 +67,11 @@ def handoff_scope(state,checks,files,observed=None):
     return scope
 
 
-def reconfirmation_scope(item,state,proof,files,result):
+def reconfirmation_scope(item,state,proof,files,result,position=None):
     scope=handoff_scope(state,proof,files,result)
     if item['status']=='DONE':
         # A post-registration change to hosted checks is a separate decision.
-        scope['doneVersion']=item['version']
+        scope.update(doneVersion=item['version'],position=position)
     return scope
 
 
@@ -93,19 +93,20 @@ def current_reconfirmation(item,db,request_scope):
     observed=state.get('merged') or state.get('recovery',{}).get('merge')
     require(not observed or result==observed,'mergeMissing')
     current=git(clone,'rev-parse','HEAD')
-    require(current in (item['base'],result['commit']) and git(clone,'branch','--show-current')==state['default'],'mergeMissing')
-    confirm_proof(state,proof,tip)
     target_identity(state)
-    verify_local_targets(state,clone,current,primary)
+    confirm_proof(state,proof,tip)
+    position=None
     if item['status']=='DONE':
-        require(request_scope.get('doneVersion')==item['version'] and state['merged']==result and
-                current==result['commit'] and clean_tree(root)==tip,'staleReview')
+        require(request_scope.get('doneVersion')==item['version'] and state['merged']==result,'staleReview')
+        position=completed_position(state,clone,tip,db)
         files=artifacts(item,state['paths'])
         require(all(state[k]==v for k,v in files.items()) and checks_changed(state,proof),'staleReview')
     else:
+        require(current in (item['base'],result['commit']),'mergeMissing')
+        verify_local_targets(state,clone,current,primary)
         files=artifacts(item,gates(item['id'],merged=current,db=db))
         require(state.get('recovery') or not approved_handoff(item,state,handoff_scope(state,proof,files),db,active=True),'staleReview')
-    return 'ade:reconfirm:'+state['branch'],digest(reconfirmation_scope(item,state,proof,files,result))
+    return 'ade:reconfirm:'+state['branch'],digest(reconfirmation_scope(item,state,proof,files,result,position))
 
 
 def checks_changed(state,proof):
@@ -251,6 +252,9 @@ def merged(root,state,proof,tip):
             'refs/heads/'+state['default'])
         require(tip==git(tmp,'rev-parse','FETCH_HEAD'),'baselineChanged')
         git(tmp,'merge-base','--is-ancestor',sha,tip)
+        if state.get('synced'):
+            git(tmp,'merge-base','--is-ancestor',state['synced'],tip)
+        verify_merge_base(tmp,state,proof,tip)
         parents=git(tmp,'show','-s','--format=%P',sha).split()
         tree=git(tmp,'rev-parse',sha+'^{tree}')
         require(parents in ([state['base']],[state['base'],proof['head']]) and
@@ -258,11 +262,25 @@ def merged(root,state,proof,tip):
     return dict(commit=sha,parents=parents,tree=tree)
 
 
+def verify_merge_base(repo,state,proof,tip):
+    # The PR may report the original base or the target branch after merge.
+    base=proof['base']
+    if base!=state['base']:
+        require(re.fullmatch('[0-9a-f]{40}',base),'staleReview')
+        git(repo,'merge-base','--is-ancestor',proof['merge'],base)
+        git(repo,'merge-base','--is-ancestor',base,tip)
+
+
+def verify_upstream(state,tip):
+    require(host.default_branch(Path(state['path']),state['repository'])==state['default'],'upstreamChanged')
+    require(remote(state['repository'],state['default'])[0]==tip,'baselineChanged')
+
+
 def confirm_proof(state,proof,tip):
     current=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],state['candidate'])
-    keys=('pr','head','merge','reviewers','reviewIds','checks','statuses')
+    keys=('pr','head','base','merge','reviewers','reviewIds','checks','statuses')
     require(all(current[k]==proof[k] for k in keys),'staleReview')
-    require(remote(state['repository'],state['default'])[0]==tip,'baselineChanged')
+    verify_upstream(state,tip)
 
 
 def delivery_changed(item,files):
@@ -493,7 +511,7 @@ def target_identity(state):
     current=host.worktrees(state['repo'])
     main=matching(current,state['default'])
     tree=matching(current,state['branch'])
-    require(main and main['main'] and main['path']==str(root) and main['instance']==state['primaryInstance'] and
+    require(main and main['main'] and not main['archived'] and main['path']==str(root) and main['instance']==state['primaryInstance'] and
             tree and not tree['main'] and not tree['archived'] and tree['instance']==state['instance'] and
             tree['id']==state['tree'] and tree['path']==state['workspace'] and
             (not state.get('owned') or tree['comment']==state['intent']),'registryConflict')
@@ -511,6 +529,9 @@ def verify_local_targets(state,clone,revision,primary):
     require(clone==ROOT/'examples'/state['project'] and
             git(clone,'config','--local','--get','factory.source')==str(root) and
             host.origin(root)==state['repository'],'registryConflict')
+    upstream=git(feature,'for-each-ref','--format=%(upstream:short)','refs/heads/'+state['branch'])
+    require(not upstream or upstream=='origin/'+state['branch'],'upstreamChanged')
+    require(git(root,'rev-parse','--abbrev-ref','@{upstream}')=='origin/'+state['default'],'upstreamChanged')
     identities=[]
     for path,branch,expected,common in ((root,state['default'],primary,root),
                                         (clone,state['default'],revision,clone),
@@ -523,9 +544,68 @@ def verify_local_targets(state,clone,revision,primary):
     return identities
 
 
+def completed_position(state,clone,tip,db=None):
+    """Only a committed project write can advance the managed copy after DONE."""
+    records=rows("""SELECT action,details FROM audit_logs WHERE project=? AND
+        (action='ade.sync' OR (action='ade.refresh' AND
+         json_extract(details,'$.previous')!=json_extract(details,'$.base')))
+        ORDER BY id DESC LIMIT 1""",state['project'],db=db)
+    require(records,'mergeMissing')
+    entry=records[0]
+    receipt=json.loads(entry['details'])
+    require(receipt['project']==state['project'],'registryConflict')
+    if entry['action']=='ade.sync':
+        require(all(receipt[key]==state[key] for key in ('path','repository','repo','default','primaryInstance')),'registryConflict')
+        revision=receipt['merged']['commit']
+    else:
+        # Older refreshes recorded the project and branch only. Verify the
+        # registered source on the live clone for both receipt formats.
+        require(receipt['branch']==state['default'] and receipt.get('source',state['path'])==state['path'],'registryConflict')
+        revision=receipt['base']
+        git(clone,'merge-base','--is-ancestor',receipt['previous'],revision)
+    root=Path(state['path'])
+    git(root,'merge-base','--is-ancestor',state['synced'],tip)
+    git(root,'merge-base','--is-ancestor',state['merged']['commit'],revision)
+    git(root,'merge-base','--is-ancestor',revision,tip)
+    verify_local_targets(state,clone,revision,tip)
+    return dict(synced=tip,managedRevision=revision)
+
+
 def check_targets(state,main,tree):
     primary,feature=target_identity(state)
     require(not primary['occupied'] and not feature['occupied'] and primary==main and feature==tree,'treeBusy')
+
+
+def retire_cleanup(db,item):
+    changed=db.execute("""UPDATE decisions SET status='SUPERSEDED' WHERE project=? AND task=?
+        AND operation='policy' AND status IN ('PENDING','DEFERRED') AND
+        (target LIKE 'ade:archive:%' OR target LIKE 'ade:remove:%' OR target LIKE 'ade:remote-delete:%')""",
+        (item['project'],item['id']))
+    if changed.rowcount:
+        db.after_commit.append(lambda:reconcile_pending(item['project'],item['id']))
+
+
+def cleanup_scope(item,state,action,db=None,*,writing=False):
+    require(item['status']=='DONE' and not state.get('removed') and not state.get('released'),'staleReview')
+    clone=project(item['project'],db)['root']
+    scope=dict(state)
+    scope.pop('removing',None)
+    if action=='archive':
+        require(not state.get('archived'),'staleReview')
+    else:
+        require(state.get('owned') and state.get('archived'),'branchProtected')
+        pushed,protected=remote(state['repository'],state['branch'])
+        require(not protected and pushed==state['candidate']==git(state['workspace'],'rev-parse','@{upstream}'),'unpublished')
+        scope.update(upstream=pushed,workspaceOnly=True)
+    main,tree=target_identity(state)
+    require(not tree['children'] and not dependencies(item),'treeBusy')
+    if writing:
+        require(not main['occupied'] and not tree['occupied'],'treeBusy')
+    confirm_proof(state,state['checks'],state['synced'])
+    position=completed_position(state,clone,state['synced'],db)
+    require(all(state.get(k)==v for k,v in position.items()),'staleReview')
+    require(all(state[k]==v for k,v in artifacts(item,state['paths']).items()),'staleReview')
+    return scope
 
 
 def vacant(state):
@@ -671,7 +751,7 @@ def refresh(params):
             original.verify(tip)
             target.verify(tip)
         result=dict(project=p,branch=branch,previous=old,base=tip)
-        audit(db,'portfolio','ade.refresh',p,details=result)
+        audit(db,'portfolio','ade.refresh',p,details=dict(result,source=str(source)))
     return result
 
 
@@ -840,63 +920,66 @@ def manage(op,params):
         files=artifacts(item,report)
         return synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files)
     require(state['merged']==result and local==tip,'mergeMissing')
-    git(root,'merge-base','--is-ancestor',state['synced'],tip)
+    check_targets(state,main,tree)
     confirm_proof(state,proof,tip)
-    verify_local_targets(state,clone,result['commit'],tip)
+    position=completed_position(state,clone,tip)
     require(files==artifacts(item,state['paths']),'staleReview')
-    if checks_changed(state,proof):
-        scope=reconfirmation_scope(item,state,proof,files,result)
+    changed=checks_changed(state,proof)
+    if changed:
+        scope=reconfirmation_scope(item,state,proof,files,result,position)
         receipt={}
         pending=approval(item,'reconfirm',scope,receipt)
         if pending:
             return pending
+        check_targets(state,main,tree)
         confirm_proof(state,proof,tip)
-        check_targets(state,main,tree)
-        verify_local_targets(state,clone,result['commit'],tip)
-        require(files==artifacts(item,state['paths']),'staleReview')
-        require(approval_id(None,item['project'],t,'policy','ade:reconfirm:'+branch,digest(scope))==receipt['decision'],'staleReview')
-        state['checks']=proof
-        checkpoint(item,record,state,'reconfirmed')
-    else:
-        with transaction() as db:
-            require(managed_state(item,db)==state,'staleReview')
-            supersede_handoff(db,item)
-    if tip!=state['synced']:
-        check_targets(state,main,tree)
-        verify_local_targets(state,clone,result['commit'],tip)
-        require(files==artifacts(item,state['paths']),'staleReview')
-        state.update(synced=tip)
-        checkpoint(item,record,state,'tip-refreshed')
+    with transaction() as db:
+        require(managed_state(item,db)==state and task(t,db)['version']==item['version'],'staleReview')
+        require(position==completed_position(state,clone,tip,db) and files==artifacts(item,state['paths']),'staleReview')
+        if changed:
+            require(approval_id(db,item['project'],t,'policy','ade:reconfirm:'+branch,digest(scope))==receipt['decision'],'staleReview')
+        supersede_handoff(db,item)
+        updated=dict(state,**position,checks=proof)
+        if updated!=state:
+            event='ade.reconfirmed' if changed else 'ade.tip-refreshed'
+            audit(db,'portfolio',event,item['project'],t,updated)
+            retire_cleanup(db,item)
+    if updated!=state:
+        state=updated
+        save(record,clean(state))
     if op=='sync':
         return state
     require(not dependencies(item) and not tree['children'],'treeBusy')
-    if op=='archive':
-        if state.get('archived'):
-            return state
-        pending=approval(item,op,state)
-        if pending:
-            return pending
-        state.update(archived=True)
-        return checkpoint(item,record,state,op)
-    require(state.get('owned') and state.get('archived'),'branchProtected')
-    pushed,protected=remote(repo,branch)
-    require(not protected and upstream and pushed==head==git(folder,'rev-parse','@{upstream}'),'unpublished')
-    state.pop('removing',None)
-    scope=dict(state,upstream=pushed,workspaceOnly=True)
+    if op=='archive' and state.get('archived'):
+        return state
+    scope=cleanup_scope(item,state,op,writing=True)
     if op=='preview':
         return dict(scope,preview=digest(scope))
-    require(params.get('preview')==digest(scope),'staleReview')
-    pending=approval(item,op,scope)
+    if op!='archive':
+        require(params.get('preview')==digest(scope),'staleReview')
+    grant={}
+    pending=approval(item,op,scope,grant)
     if pending:
         return pending
+    if op=='remove':
+        require(host.supports_keep_branch(),'hostScope')
+        unclaimed(state,tree)
+    with transaction() as db:
+        require(managed_state(item,db)==state and task(t,db)['version']==item['version'],'staleReview')
+        require(scope==cleanup_scope(item,state,op,db,writing=True),'staleReview')
+        require(approval_id(db,item['project'],t,'policy','ade:'+op+':'+branch,digest(scope))==grant['decision'],'staleReview')
+        if op=='archive':
+            state.update(archived=True)
+            audit(db,'portfolio','ade.archive',item['project'],t,state)
+        if op=='remove' and not state.get('removing'):
+            audit(db,'portfolio','ade.remove-intent',item['project'],t,dict(state,removing=True))
+    if op=='archive':
+        save(record,clean(state))
+        return state
     if op=='remote-delete':
         return dict(ownerAction='https://github.com/'+repo+'/branches',branch=branch,expected=head,remoteWrite=False)
     require(op=='remove','unknown')
-    require(host.supports_keep_branch(),'hostScope')
-    now=matching(host.worktrees(row['repo']),branch)
-    require(now==tree and clean_tree(folder,ignored=True)==head and not dependencies(item),'treeBusy')
-    unclaimed(state,now)
-    checkpoint(item,record,dict(state,removing=True),'remove-intent')
+    state.pop('removing',None)
     receipt=host.orca('worktree','rm','--worktree','id:'+tree['id'])
     require(receipt.get('branchDeleted') is False and not folder.exists() and
             not matching(host.worktrees(row['repo']),branch) and git(root,'rev-parse','refs/heads/'+branch)==head,'hostScope')

@@ -549,7 +549,17 @@ def exercise(root, strategy):
     trees[1]['id'] = 'reassigned'
     refused(lambda: decide(current['decision']), 'registryConflict')
     trees[1]['id'] = original_id
+    # A historical merged PR alone cannot authorize a withdrawn merge.
+    git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
+    refused(lambda: decide(current['decision']), 'baselineChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', commit, base)
     assert decide(current['decision']) == 'APPROVED'
+    with patch.object(host, 'default_branch', return_value='stable'):
+        refused(lambda: record_merge(task_id, commit), 'upstreamChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
+    refused(lambda: record_merge(task_id, commit), 'baselineChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', commit, base)
+    assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
     trees[1]['id'] = 'reassigned'
     refused(lambda: record_merge(task_id, commit), 'registryConflict')
     trees[1]['id'] = original_id
@@ -604,6 +614,14 @@ def exercise(root, strategy):
 
     # A separate ready task may be superseded only after rechecking the PR.
     engine('import', project=project, path=str(source))
+    refreshed = act('sync')
+    assert refreshed['archived'] and refreshed['managedRevision'] == git(source, 'rev-parse', 'HEAD')
+    assert act('archive') == refreshed
+    proof['checks'].append(1002)
+    assert decide(act('sync')['decision']) == 'APPROVED'
+    assert act('sync')['checks'] == proof
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert len(rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)) == 1
     task_id = 'CHECK-004'
     branch = 'feature/replacement'
     work = root/'replacement'

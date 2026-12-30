@@ -2,6 +2,7 @@
 import json
 import re
 import time
+from pathlib import Path
 from core import digest, git, managed_state, meta, one, project, require, task, transaction
 from decisions import approval_id, request, supersede_handoff
 from scheduler.queueing import transition
@@ -66,7 +67,7 @@ def git_proof(repo,item,commit,state):
 
 def registration(item,db,commit=None):
     from adapters import orca_projects as host
-    from lifecycle import checks_changed, target_identity
+    from lifecycle import checks_changed, target_identity, verify_merge_base, verify_upstream
     state=managed_state(item,db)
     repo=project(item['project'],db)['root']
     head=git(repo,'rev-parse','HEAD')
@@ -83,7 +84,13 @@ def registration(item,db,commit=None):
         proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
         # A hosted review may take longer than a checkout or ownership change.
         current=target_identity(state)
-        require(proof['merge']==head and proof['reviewers'] and not checks_changed(state,proof),'staleReview')
+        verify_upstream(state,state['synced'])
+        require(proof['merge']==head and proof['base']==state['checks']['base'] and
+                proof['reviewers'] and not checks_changed(state,proof),'staleReview')
+        root=Path(state['path'])
+        require(git(root,'rev-parse','@{upstream}')==state['synced'],'upstreamChanged')
+        git(root,'merge-base','--is-ancestor',head,state['synced'])
+        verify_merge_base(root,state,proof,state['synced'])
         if commit:
             require(not any(tree['occupied'] for tree in current),'treeBusy')
     parents=tree=None

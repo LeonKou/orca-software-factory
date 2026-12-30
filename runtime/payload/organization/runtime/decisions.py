@@ -135,7 +135,8 @@ def decide(did,action,minutes,conditions):
         current=one('SELECT * FROM decisions WHERE id=?',did,db=db)
         require(info==current,'状态已改变')
         registration=info['target'].startswith('record-merge:')
-        if registration or info['target'].startswith('ade:reconfirm:'):
+        cleanup=info['target'].startswith(('ade:archive:','ade:remove:','ade:remote-delete:'))
+        if registration or cleanup or info['target'].startswith('ade:reconfirm:'):
             item=task(info['task'],db)
             require(item['project']==info['project'] and info['operation']=='policy','staleReview')
             scope=json.loads(info['details'])['scope']
@@ -147,6 +148,13 @@ def decide(did,action,minutes,conditions):
                 from orchestrator.closure import current_binding
                 require(item['status']=='READY_FOR_HANDOFF','staleReview')
                 _,target,summary=current_binding(item,db)
+            elif cleanup:
+                from core import managed_state
+                from lifecycle import cleanup_scope
+                saved=managed_state(item,db)
+                operation=info['target'].split(':')[1]
+                target='ade:'+operation+':'+saved['branch']
+                summary=digest(cleanup_scope(item,saved,operation,db))
             else:
                 from lifecycle import current_reconfirmation
                 target,summary=current_reconfirmation(item,db,scope)
