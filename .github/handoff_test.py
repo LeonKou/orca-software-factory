@@ -11,6 +11,7 @@ def exercise(root, strategy):
     from adapters import bridge, orca_projects as host
     from core import config, git, meta, read, save, task, transaction
     from library import operate as library
+    import lifecycle
     from lifecycle import operate
     from operations import control
     from orchestrator import pipeline
@@ -35,6 +36,8 @@ def exercise(root, strategy):
     def act(operation, **extra):
         return operate(operation, dict(task=task_id, branch=branch, **extra))
 
+    findings = []
+
     def model(args, payload, timeout):
         request = json.loads(payload)
         role = request['role']
@@ -44,13 +47,14 @@ def exercise(root, strategy):
         assert 'TEMPLATE_ONLY' not in payload
         assert ('USER_GOAL' in payload) == (role == 'reviewer')
         code = "import sys\nfrom pathlib import Path\nif sys.argv[1] == 'invalid': sys.exit('error')\nif sys.argv[1] == 'save': Path('out.txt').write_text('ok')"
-        result = code if role == 'builder' else json.dumps(dict(result='PASS', findings=[]))
+        code += '\n# ' + request['task']
+        result = code if role == 'builder' else json.dumps(dict(result='PASS', findings=findings))
         return dict(request, status='OK', thread=request['request'], result=result)
 
     def create(*args):
         assert args[:2] == ('worktree', 'create')
         git(source, 'worktree', 'add', '-q', '-b', branch, str(work), 'trunk')
-        trees.append(dict(main, id='tree', instance='instance', path=str(work), branch=branch,
+        trees.append(dict(main, id=work.name, instance='instance-'+work.name, path=str(work), branch=branch,
                           main=False, comment=args[args.index('--comment') + 1]))
 
     def remote(repo, path):
@@ -125,6 +129,14 @@ def exercise(root, strategy):
     host.github = remote
     host.orca = create
     host.reviews = lambda *args: dict(proof)
+    missing = dict(task='CHECK-003', branch=branch)
+    enqueue(dict(contract, id=missing['task']))
+    with patch.object(host, 'orca', side_effect=host.CreateStopped('createStopped')):
+        refused(lambda: operate('create', missing), 'createStopped')
+    control('cancel', missing['task'])
+    pending = operate('abandon', missing)
+    approve(pending)
+    assert operate('abandon', missing)['released'] and not work.exists()
     cancelled = 'CHECK-002'
     enqueue(dict(contract, id=cancelled))
     operate('create', dict(task=cancelled, branch=branch))
@@ -156,9 +168,33 @@ def exercise(root, strategy):
     assert pending['operation'] == 'reconfirm' and act('sync') == pending
     assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
     approve(pending)
+    # Switch to another branch pointing at the exact same object after fetch.
+    for target in [source, clone]:
+        def switching_git(path, *args):
+            output = git(path, *args)
+            if path == target and args[0] == 'fetch':
+                git(path, 'switch', '-c', 'parallel', base)
+            return output
+        with patch.object(lifecycle, 'git', switching_git):
+            refused(lambda: act('sync'), 'upstreamChanged')
+        assert git(target, 'rev-parse', 'parallel') == git(target, 'rev-parse', 'trunk') == base
+        assert 'synced' not in read(meta(project)/'tasks'/(task_id+'.ade.json'))
+        git(target, 'switch', 'trunk')
     synced = act('sync')
     approve(synced['recordApproval'])
-    pipeline.verify(item)
+    with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
+        findings.append(dict(severity='P1', location='cli.py:1', reason='review again'))
+        assert pipeline.review(item)['result'] == 'FAIL'
+        assert task(task_id)['status'] == 'MERGE_BLOCKED'
+        refused(lambda: record_merge(task_id, commit), 'MERGE_BLOCKED')
+        refused(lambda: control('cancel', task_id), 'MERGE_BLOCKED')
+        with patch.object(pipeline, 'verify_code', return_value=dict(result='FAIL', exit_code=1)):
+            assert pipeline.verify(task(task_id))['result'] == 'FAIL'
+        findings.clear()
+        assert pipeline.review(task(task_id))['result'] == 'PASS'
+        assert task(task_id)['status'] == 'MERGE_BLOCKED'
+        pipeline.verify(task(task_id))
+        assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
     refused(lambda: record_merge(task_id, commit), 'staleReview')
     approve(act('sync'))
     current = act('sync')['recordApproval']
@@ -170,6 +206,36 @@ def exercise(root, strategy):
     assert act('sync')['synced'] == git(source, 'rev-parse', 'HEAD')
     approve(act('archive'))
     assert act('archive')['archived']
+
+    # A separate ready task may be superseded only after rechecking the PR.
+    engine('import', project=project, path=str(source))
+    task_id = 'CHECK-004'
+    branch = 'feature/replacement'
+    work = root/'replacement'
+    base = enqueue(dict(contract, id=task_id))['base']
+    with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
+        # The new baseline already contains the first candidate.
+        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+    act('create')
+    act('prepare')
+    git(work, 'push', '-u', 'origin', branch)
+    head = task(task_id)['head']
+    proof.update(head=head, base=base, merge=None)
+    act('submit')
+    act('review', pr=7)
+    approve(act('merge'))
+    act('merge')
+    git(source, 'commit', '--allow-empty', '-qm', 'Concurrent change')
+    git(source, 'push', 'origin', 'trunk')
+    host.pull_status = lambda *args: dict(merged=bool(proof['merge']), state='open', head=head)
+    approve(act('withdraw'))
+    proof['merge'] = head
+    refused(lambda: act('withdraw'), 'mergeMissing')
+    proof['merge'] = None
+    assert act('withdraw')['released'] and task(task_id)['status'] == 'CANCELLED'
+    assert work.exists() and git(work, 'rev-parse', 'HEAD') == head
+    engine('import', project=project, path=str(source))
+    assert enqueue(dict(contract, id='CHECK-005'))['base'] == git(source, 'rev-parse', 'HEAD')
 
 
 def engine(action, **kwargs):

@@ -5,7 +5,35 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from urllib.parse import urlencode
 from core import require, git
+
+
+class CreatePending(ValueError):
+    def __init__(self,request):
+        super().__init__('creationUncertain')
+        self.request=request
+
+
+class CreateStopped(ValueError):
+    pass
+
+
+def create_failure(output,replay):
+    # A transport timeout may leave the host working. Only explicit terminal
+    # failures or a replay-only response can prove that nothing is in flight.
+    try:
+        error=json.loads(output).get('error',{})
+        data=error.get('data') or error.get('details') or {}
+        request=data.get('requestId') or error.get('requestId')
+        code=error.get('code')
+    except (ValueError,AttributeError):
+        raise CreatePending(None) from None
+    if (replay and code=='retry_not_replayable') or (not replay and (data.get('requestSent') is False or code=='invalid_argument')):
+        raise CreateStopped('createStopped')
+    if not isinstance(request,str) or not re.fullmatch(r'[a-fA-F0-9-]{36}',request):
+        request=None
+    raise CreatePending(request)
 
 
 def command(*args):
@@ -13,6 +41,8 @@ def command(*args):
     proc=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=90,
                         env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GH_PROMPT_DISABLED='1'))
     if proc.returncode:
+        if args[1:3]==('worktree','create'):
+            create_failure(proc.stdout or proc.stderr,'--retry-request' in args)
         # Never relay command output containing credentials, headers or private URLs.
         raise ValueError('hostCommand:'+args[0]+' '+args[1])
     return json.loads(proc.stdout)
@@ -20,6 +50,8 @@ def command(*args):
 
 def orca(*args):
     result=command(shutil.which('orca') or 'orca-ide',*args,'--environment','local','--json')
+    if not result.get('ok') and args[:2]==('worktree','create'):
+        create_failure(json.dumps(result),'--retry-request' in args)
     require(result.get('ok'),'hostCommand:Orca')
     return result['result']
 
@@ -84,7 +116,7 @@ def worktrees(repo_id):
         if tree['hostId']!='local' or tree['repoId']!=repo_id:
             continue
         ps=[w for w in status['worktrees'] if w['worktreeId']==tree['id'] and w['path']==tree['path'] and w['branch']==tree['branch']]
-        require(len(ps)==1,'hostScope')
+        require(len(ps)==1 and ps[0].get('worktreeInstanceId')==tree['instanceId'],'hostScope')
         row=ps[0]
         active=any(a['worktreeId']==tree['id'] and a['state']!='done' for a in agents['agents'])
         occupied=bool(row['agents'] or active or row['isActive'] or row['liveTerminalCount'] or
@@ -105,11 +137,35 @@ def default_branch(root,repo):
     return branch
 
 
-def reviews(repo,number,branch,default,head):
+def pull_request(repo,number,branch,default,head):
     path='/pulls/'+str(number)
     pr=github(repo,path)
     require(pr['head']['repo']['full_name'].lower()==repo==pr['base']['repo']['full_name'].lower() and
             pr['head']['ref']==branch and pr['base']['ref']==default and pr['head']['sha']==head,'staleReview')
+    return pr
+
+
+def pull_status(repo,number,branch,default,head):
+    pr=pull_request(repo,number,branch,default,head)
+    return dict(pr=number,head=head,base=pr['base']['sha'],merged=pr['merged'],state=pr['state'])
+
+
+def unmerged_pulls(repo,branch,default,head):
+    query=urlencode(dict(state='all',head=repo.split('/')[0]+':'+branch,base=default,per_page=100))
+    pulls=github(repo,'/pulls?'+query)
+    require(isinstance(pulls,list) and len(pulls)<100,'hostScope')
+    matches=[]
+    for pr in pulls:
+        if pr['head']['sha']==head:
+            status=pull_status(repo,pr['number'],branch,default,head)
+            require(status['merged'] is False,'mergeMissing')
+            matches.append(status)
+    return matches
+
+
+def reviews(repo,number,branch,default,head):
+    path='/pulls/'+str(number)
+    pr=pull_request(repo,number,branch,default,head)
     require(pr['merged'] or (pr['state']=='open' and not pr['draft']),'staleReview')
     votes={}
     for page in command('gh','api','--hostname','github.com','--paginate','--slurp','repos/'+repo+path+'/reviews?per_page=100'):

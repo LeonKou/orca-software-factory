@@ -53,7 +53,11 @@ Open **Import project → Project worktrees** to discover the local Orca roots. 
 
 **Prepare** fast-forwards a factory-created task branch to the exact local handoff revision. Push that branch with its upstream yourself. **Submit** checks it and returns a comparison URL for opening a PR. Enter the PR number and check its independent approval and successful checks. **Merge** requests a time-limited owner decision. Confirm in Decisions and repeat to get the GitHub handoff URL. The owner performs remote operations. A changed base or candidate requires a new validated contract and review. **Sync** verifies the merged PR, parent commits and accepted tree, fast-forwards the primary checkout, then requests approval to record the merge. Confirm and record its SHA in task details. Archive once dependent work is complete. Preview cleanup and confirm the exact digest through Decisions before removing a factory-created worktree. The local branch stays in Git. Remote deletion has its own approval and owner handoff. The removal path requires local Orca 1.4.326 and a verifiable, idle, unprotected worktree.
 
-Use **Import or refresh** with the same project ID and path to fast-forward an idle, clean copy on the same branch. Complete open workflows and finish or cancel outstanding tasks before advancing the baseline. For a cancelled or failed task, **Release cancelled task claim** requests approval to release its claim and retain the worktree and branches. Repeat the operation after approval. Active work, dependents and unpublished changes block release.
+Use **Import or refresh** with the same project ID and path to fast-forward an idle, clean copy on the same branch. Complete open workflows and finish or cancel outstanding tasks before advancing the baseline. For a cancelled or failed task, **Release claim and keep files** requests approval to release its claim and retain the worktree and branches. Repeat the operation after approval. Active work, dependents and unpublished changes block release.
+
+If the default branch advances before the PR merges, update the primary checkout and choose **Withdraw unmerged handoff**. Confirm the exact task in Decisions and repeat the operation. The factory retains the old branch, approval history and evidence. Refresh the project and freeze a new task ID against the new base. If a create request is still unresolved, retry to reconcile the original request or its worktree. An unknown host outcome keeps the reservation until the host can account for it.
+
+A failed check after sync puts the task in **Post-merge recheck failed**. Retry the failed review or verification, then sync again to renew the evidence and request registration. To start separate repair work instead, obtain owner approval under **Release claim and keep files**. The factory keeps the merge facts, cancels the old registration and releases the claim. Freeze a new repair task on the current baseline.
 
 After a passing re-review or verification, export the updated notes. **Prepare handoff** rebuilds missing or stale notes. Before merging, resubmit changed evidence and request a fresh handoff. After a remote merge, use **Sync** directly. If the evidence changed or the prior grant expired, inspect the reconfirmation in **Decisions**, approve it and retry **Sync**. Registration needs separate approval. After registration, if the primary checkout has advanced with the default branch, **Sync** verifies ancestry and refreshes the cleanup baseline. Generate a new preview before removal.
 
@@ -64,6 +68,10 @@ The same commands are available from the managed live directory. Run `./ai-org c
 在 **导入项目 → 项目工作树** 核对本机登记、真实默认分支和任务，创建或关联受管树。通过本地交付门禁后快进至候选，自行推送并通过对比链接开 PR。核验独审、CI 与主人审批后由主人在 GitHub 完成合并。同步时核对双亲或压缩合并及文件树，再审批登记，解除依赖后归档。清理须先预览，仅移除工厂创建的空闲工作树，保留本地分支，远端删支另行申请。外部业务仓库和工作树由用户管理，卸载前按需导出审计与归档记录。
 
 使用相同项目编号和路径点击 **导入或刷新**，可快进同分支的干净托管副本。先完成进行中的工作流，并完成或取消在途任务。取消或失败后可申请放弃认领，审批后重复操作，保留工作树与分支。占用、依赖或未推送改动都会阻止释放。
+
+PR 合并前主干先行时，先同步主检出，再选 **撤回未合并交接**。核对并批准后重复操作，保留原分支、审批历史与工件。刷新项目，以新编号重新冻结合同和验收。建树请求未决时，重试会核对原请求或迟到的工作树。宿主无法确认请求结果时保留认领。
+
+出现 **合并后复核失败** 时，重跑失败的审查或验收，再同步补确认并单独审批登记。需要另建修复任务时，经批准执行 **解除认领并保留文件**，保留合并事实和审批链，在最新基线上冻结修复任务。
 
 复审或复验通过后请重新导出交接记录，旧清单可用 **准备交接** 重建。合并前工件变化需要重新提审和批准。远端已合并时直接执行 **验明合并并同步**，按提示补确认后重试，再单独审批登记。登记后主检出随主干前进时，重新同步核对祖先关系，并重新预览清理范围。
 

@@ -1,6 +1,7 @@
 """Verify an already existing Git merge. Never move refs or grant approval."""
 import json
 import re
+from pathlib import Path
 from core import digest, git, meta, one, project, read, require, task, transaction
 from decisions import approval_id, authorized, request
 from scheduler.queueing import transition
@@ -9,7 +10,7 @@ from orchestrator.pipeline import gates
 LANES = {
     '待规划': ('BACKLOG','DISCOVERY','PLANNING','READY'),
     '开发中': ('IN_PROGRESS','NEEDS_CHANGES'),
-    '验证中': ('CODE_REVIEW','VERIFYING'),
+    '验证中': ('CODE_REVIEW','VERIFYING','MERGE_BLOCKED'),
     '等待审批': ('READY_FOR_HANDOFF','AWAITING_APPROVAL'),
     '已合并': ('DONE',),
 }
@@ -35,7 +36,10 @@ def binding(item,report,db):
     require(managed.resolve()==managed,'projectPath')
     if managed.exists():
         state=read(managed)
-        require(state.get('merged') and state.get('checks'),'mergeMissing')
+        require(state.get('merged') and state.get('checks') and not state.get('released'),'mergeMissing')
+        require(state.get('primaryInstance'),'staleReview')
+        require(ref=='refs/heads/'+state['default'] and git(repo,'rev-parse',ref)==state['merged']['commit'],'upstreamChanged')
+        verify_checkout(state,repo)
         from lifecycle import approved_handoff, artifacts, handoff_scope
         observed=state['merged'] if state.get('handoff',{}).get('operation')=='reconfirm' else None
         signed=handoff_scope(state,state['checks'],artifacts(item,report),observed)
@@ -43,6 +47,19 @@ def binding(item,report,db):
         scope.append([state['repository'],state['pr'],state['merged'],state['checks'],state['handoff']])
     summary=digest(scope)
     return repo,'record-merge:'+ref,summary
+
+
+def verify_checkout(state,repo):
+    from adapters import orca_projects as host
+    from lifecycle import matching
+    primary=Path(state['path'])
+    require(git(repo,'config','--local','--get','factory.source')==str(primary) and
+            host.registration(primary)['repo']==state['repo'] and host.origin(primary)==state['repository'],'registryConflict')
+    main=matching(host.worktrees(state['repo']),state['default'])
+    require(main and main['main'] and main['path']==str(primary) and main['instance']==state.get('primaryInstance'),'registryConflict')
+    ref='refs/heads/'+state['default']
+    require(git(primary,'symbolic-ref','HEAD')==ref and git(primary,'rev-parse',ref)==state['synced'],'upstreamChanged')
+    require(git(repo,'symbolic-ref','HEAD')==ref and git(repo,'rev-parse',ref)==state['merged']['commit'],'upstreamChanged')
 
 
 def git_proof(repo,item,commit):
@@ -59,6 +76,7 @@ def git_proof(repo,item,commit):
         from adapters.orca_projects import reviews
         proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
         require(proof['merge']==commit and proof['reviewers'],'mergeMissing')
+        verify_checkout(state,repo)
         require(all(proof[k]==state['checks'][k] for k in ('reviewers','reviewIds','checks','statuses')),'staleReview')
     else:
         require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')

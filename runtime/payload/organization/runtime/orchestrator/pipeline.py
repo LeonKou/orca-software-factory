@@ -15,6 +15,7 @@ from gates import web
 
 LOADED_DRIVER = identity()
 LOADED_WEB = web.identity()
+RECHECK = ('READY_FOR_HANDOFF','MERGE_BLOCKED')
 
 
 def location(item):
@@ -37,7 +38,7 @@ def scope(item,merged=None):
     require(git(workspace,'branch','--show-current')==branch(item),'分支不符')
     require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'rev-parse','HEAD^')==item['base'],'版本不符')
     head=git(repo,'rev-parse','HEAD')
-    if not merged and head!=item['base'] and item['status']=='READY_FOR_HANDOFF':
+    if not merged and head!=item['base'] and item['status'] in RECHECK:
         record=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
         require(record.resolve()==record and record.is_file(),'项目基线变化')
         state=read(record)
@@ -107,10 +108,10 @@ def review(item):
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
-        if current['status']=='READY_FOR_HANDOFF' and data['result']!='PASS':
+        if current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
-    if data['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
-        handoff(t)
+    if data['result']=='PASS' and current['status'] in RECHECK:
+        handoff(t,recheck=True)
     return data
 
 
@@ -145,10 +146,10 @@ def verify(item,explore=False):
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
-        if current['status']=='READY_FOR_HANDOFF' and result['result']!='PASS':
+        if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
-    if result['result']=='PASS' and current['status']=='READY_FOR_HANDOFF':
-        handoff(t)
+    if result['result']=='PASS' and current['status'] in RECHECK:
+        handoff(t,recheck=True)
     return dict(id=eid,**result)
 
 
@@ -185,7 +186,7 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
         checks['8']='PASS'
-        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF'),'禁止交付当前状态')
+        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or (rebuild and item['status']=='MERGE_BLOCKED'),'禁止交付当前状态')
         if item['status']=='READY_FOR_HANDOFF' and not rebuild:
             folder=meta(item['project'])/'releases'/t/item['head']
             notes=read(folder/'notes.json')
@@ -200,11 +201,16 @@ def gates(t,merged=None,db=None,*,rebuild=False):
     return report
 
 
-def handoff(t):
+def handoff(t,*,recheck=False):
     # Serialize regeneration with review/verification commits and final registration.
     with transaction() as db:
         item=task(t,db)
         report=gates(t,db=db,rebuild=True)
+        if item['status']=='MERGE_BLOCKED':
+            if recheck and report['result']!='PASS':
+                return None  # Another failed check still needs its own passing result.
+            require(report['result']=='PASS',report.get('reason','门禁阻断'))
+            item=transition(db,t,'READY_FOR_HANDOFF','release','合并后复核通过，需补确认并重新登记')
         require(report['result']=='PASS',report.get('reason','门禁阻断'))
         folder=meta(item['project'])/'releases'/t/item['head']
         save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))

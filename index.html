@@ -94,7 +94,8 @@ const dictionary = {
  "ade_review":["Check independent review and CI", "核对独立评审与 CI", "独立レビューと CI を確認", "독립 검토 및 CI 확인"],
  "ade_merge":["Request owner merge handoff", "请求主人批准合并交接", "マージ引継ぎを申請", "소유자 병합 승인 요청"],
  "ade_sync":["Verify merge and sync", "验明合并并同步", "マージを検証して同期", "병합 검증 및 동기화"],
- "ade_abandon":["Release cancelled task claim (keep files)", "放弃已取消任务的认领并保留文件", "取消済みタスクの占有を解除しファイルを保持", "취소한 작업의 점유 해제 및 파일 보존"],
+ "ade_withdraw":["Withdraw unmerged handoff", "撤回未合并交接", "未マージの引き継ぎを撤回", "병합 전 인계 철회"],
+ "ade_abandon":["Release claim and keep files", "解除认领并保留文件", "占有を解除しファイルを保持", "점유 해제 및 파일 보존"],
  "ade_archive":["Approve archive", "申请归档", "保管を申請", "보관 승인 요청"],
  "ade_preview":["Preview cleanup", "预览清理", "削除をプレビュー", "정리 미리보기"],
  "ade_remove":["Remove owned worktree", "移除自有工作树", "所有する作業ツリーを削除", "소유 작업 트리 제거"],
@@ -179,6 +180,7 @@ const dictionary = {
  terminal:['Open the new Factory terminal and confirm the exact operation and ID yourself.','请切换到新建的 Factory 终端，亲自核对操作和编号并确认。','新しい端末で操作と ID を確認し、ご自身で入力してください。','새 터미널에서 작업과 ID를 직접 확인하고 입력하세요.'],
  evidence:['Evidence','证据','証跡','증거'],video:['Play recording','播放录像','録画を再生','녹화 재생'],history:['History','历史','履歴','기록'],reviews:['Independent review','独立审查','独立レビュー','독립 검토'],criteria:['Acceptance criteria','验收条件','受入条件','인수 기준'],attempt:['Attempt','轮次','試行','시도'],quality:['Passed / total verifications','验收通过 / 总数','検証合格 / 合計','검증 통과 / 전체'],details:['Details','详情','詳細','상세'],
  stopped:['Dispatch stopped','已停派','実行停止中','실행 중단됨'],sourceData:['Original record','原始记录','元の記録','원본 기록'],
+ MERGE_BLOCKED:['Post-merge recheck failed','合并后复核失败','マージ後の再確認に失敗','병합 후 재검사 실패'],
  BACKLOG:['Backlog','待规划','未着手','대기'],DISCOVERY:['Discovery','调研','調査','조사'],PLANNING:['Planning','规划','計画','계획'],READY:['Ready','已就绪','準備完了','준비됨'],IN_PROGRESS:['Building','开发中','開発中','개발 중'],CODE_REVIEW:['Review','审查中','レビュー','검토 중'],VERIFYING:['Verifying','验证中','検証中','검증 중'],NEEDS_CHANGES:['Rework','需返工','修正依頼','재작업'],AWAITING_APPROVAL:['Pending approval','待审批','承認待ち','승인 대기'],READY_FOR_HANDOFF:['Ready for handoff','待交接','引き継ぎ待ち','인계 대기'],DONE:['Merged','已合并','マージ済み','병합 완료'],PAUSED:['Paused','已暂停','一時停止','일시 정지'],BLOCKED:['Blocked','已阻塞','ブロック中','차단됨'],FAILED:['Failed','失败','失敗','실패'],CANCELLED:['Cancelled','已取消','取消済み','취소됨']
 }
 </script>
@@ -263,7 +265,7 @@ async function act(action,data={}) {
 }
 function lane(status) {
   if (['IN_PROGRESS','NEEDS_CHANGES'].includes(status)) return 1
-  if (['CODE_REVIEW','VERIFYING'].includes(status)) return 2
+  if (['CODE_REVIEW','VERIFYING','MERGE_BLOCKED'].includes(status)) return 2
   if (['AWAITING_APPROVAL','READY_FOR_HANDOFF'].includes(status)) return 3
   if (status==='DONE') return 4
   return 0
@@ -359,7 +361,7 @@ function paintCard(node,task) {
   const meta=element('div',undefined,'meta')
   meta.append(element('span',task.project),element('span',task.actor || '—','actor'))
   const state=element('span',translate(task.status),'state')
-  if(['BLOCKED','NEEDS_CHANGES','FAILED'].includes(task.status))state.classList.add('warn')
+  if(['BLOCKED','NEEDS_CHANGES','MERGE_BLOCKED','FAILED'].includes(task.status))state.classList.add('warn')
   node.replaceChildren(top,element('strong',task.title || task.id),state,meta)
   node.setAttribute('aria-label',[task.id,task.title,translate(task.status)].join(' · '))
 }
@@ -623,7 +625,7 @@ function projectPanel(){
   const work=block('ade')
   work.append(element('p',translate('adeNote')))
   const op=field(work,'adeOp','','select')
-  for(const name of 'inventory inspect register create adopt resume prepare submit review merge sync abandon archive preview remove remote-delete history'.split(' ')){
+  for(const name of 'inventory inspect register create adopt resume prepare submit review merge sync withdraw abandon archive preview remove remote-delete history'.split(' ')){
     op.add(new Option(translate('ade_'+name),name))
   }
   const task=field(work,'adeTask','','select')
@@ -849,7 +851,8 @@ async function detailsPanel(task){
     const options=['gate']
     if(['READY','NEEDS_CHANGES'].includes(data.status))options.push('dispatch')
     if(['PAUSED','BLOCKED','AWAITING_APPROVAL'].includes(data.status))options.push('resumeTask')
-    if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF'].includes(data.status))options.push('pause','cancel')
+    if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED'].includes(data.status))options.push('pause','cancel')
+    if(data.status==='MERGE_BLOCKED')options.push('review','verify','explore','handoff')
     if(data.status==='READY_FOR_HANDOFF')options.push('review','verify','explore','handoff','merge-request')
     row(actions,...options.map(key=>button(key,()=>act(key,{task,run:run.value.trim()}))))
     if(data.status==='READY_FOR_HANDOFF'){

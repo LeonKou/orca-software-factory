@@ -46,7 +46,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             bound_task=task(t,db)
             item=execution_guard(bound_task,db)
             require(user_goal==json.loads(item['contract'])['goal'],'任务目标与合同不一致')
-            require(item['project']==p and item['status'] in ('IN_PROGRESS','CODE_REVIEW','VERIFYING','READY_FOR_HANDOFF'),'任务不可运行')
+            require(item['project']==p and item['status'] in ('IN_PROGRESS','CODE_REVIEW','VERIFYING','READY_FOR_HANDOFF','MERGE_BLOCKED'),'任务不可运行')
             require(count('task=?',t)<limits['task']['max_calls'],'任务调用预算已用尽')
             deadline=min(item['deadline'],deadline or item['deadline'])
         timeout=min(limits['agent']['max_seconds'],(deadline or start+3600)-start)

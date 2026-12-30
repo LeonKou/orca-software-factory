@@ -154,9 +154,15 @@ def artifact(db,p,t,kind,path):
     return aid
 
 
-def git(root,*args):
+def git_command(root,*args):
     cmd=['git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','commit.gpgSign=false','-c','user.name=AI Organization','-c','user.email=local@ai-org.invalid','-C',str(root),*args]
-    proc=subprocess.run(cmd,env={'PATH':'/usr/bin:/bin','LC_ALL':'C.UTF-8','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0'},capture_output=True,text=True,timeout=30)
+    env={'PATH':'/usr/bin:/bin','LC_ALL':'C.UTF-8','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0'}
+    return cmd,env
+
+
+def git(root,*args):
+    cmd,env=git_command(root,*args)
+    proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30)
     require(proc.returncode==0,'Git '+args[0]+' 失败 '+SECRET.sub('[redacted]',proc.stderr[:240]))
     return proc.stdout.rstrip('\n')
 
