@@ -51,12 +51,16 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def file_text(data):
+    return data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n'
+
+
 def save(path, data):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(uid('.write'))
     try:
-        temp.write_text(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+        temp.write_text(file_text(data))
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)

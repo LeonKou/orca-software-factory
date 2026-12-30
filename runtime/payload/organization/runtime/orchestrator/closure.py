@@ -1,6 +1,7 @@
 """Verify an already existing Git merge. Never move refs or grant approval."""
 import json
 import re
+import time
 from pathlib import Path
 from core import digest, git, managed_state, meta, one, project, require, task, transaction
 from decisions import approval_id, authorized, request, supersede_handoff
@@ -10,7 +11,7 @@ from orchestrator.pipeline import gates
 LANES = {
     '待规划': ('BACKLOG','DISCOVERY','PLANNING','READY'),
     '开发中': ('IN_PROGRESS','NEEDS_CHANGES'),
-    '验证中': ('CODE_REVIEW','VERIFYING','MERGE_BLOCKED'),
+    '验证中': ('CODE_REVIEW','VERIFYING','HANDOFF_BLOCKED','MERGE_BLOCKED'),
     '等待审批': ('READY_FOR_HANDOFF','AWAITING_APPROVAL'),
     '已合并': ('DONE',),
 }
@@ -129,5 +130,12 @@ def merge_proof(db,item,commit):
     require(authorized(db,item['project'],t,'policy',target,summary),'需匹配的主人限时批准')
     decision=one("SELECT id,resolved,expires FROM decisions WHERE project=? AND task=? AND operation='policy' AND target=? AND digest=? AND status='APPROVED' AND approved_by='Human Owner' AND conditions='' ORDER BY expires DESC LIMIT 1",item['project'],t,target,summary,db=db)
     parents,tree=git_proof(repo,item,commit)
+    state=managed_state(item,db)
+    if state:
+        from lifecycle import target_identity
+        main,feature=target_identity(state)
+        require(not main['occupied'] and not feature['occupied'],'treeBusy')
+        require(main['instance']==state['primaryInstance'] and feature['instance']==state['instance'],'registryConflict')
+    require(decision['expires']>time.time(),'staleReview')
     proof=dict(commit=commit,parents=parents,tree=tree,decision=decision,target=target,digest=summary,evidence=report['evidence'])
     return proof

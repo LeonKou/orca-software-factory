@@ -9,7 +9,8 @@ from gates import web
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
     'READY':['IN_PROGRESS'], 'IN_PROGRESS':['CODE_REVIEW','NEEDS_CHANGES'],
-    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','HANDOFF_BLOCKED','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'HANDOFF_BLOCKED':['READY_FOR_HANDOFF','CANCELLED'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
     'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
@@ -37,14 +38,14 @@ def message(db,item,kind,actor,to,payload,mid=None):
 def transition(db,t,new,actor,reason,evidence=None):
     item=task(t,db)
     old=item['status']
-    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED','DONE',new)
+    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED','HANDOFF_BLOCKED','DONE',new)
     closure=old=='READY_FOR_HANDOFF' and new=='DONE' and actor=='release'
     if closure:
         from orchestrator.closure import merge_proof
         evidence=merge_proof(db,item,evidence)
     release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
     require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
-    if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED'):
+    if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED','HANDOFF_BLOCKED'):
         supersede_handoff(db,item)
     now=time.time()
     db.execute('UPDATE tasks SET status=?,version=version+1,updated=?,reason=?,checkpoint=? WHERE id=?',(new,now,clean(reason),old,t))
@@ -55,7 +56,10 @@ def transition(db,t,new,actor,reason,evidence=None):
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
         db.execute('UPDATE tasks SET owner=NULL WHERE id=?',(t,))
-        db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
+        if old=='HANDOFF_BLOCKED':
+            db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND n=?',(now,new,t,item['attempt']))
+        else:
+            db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
     audit(db,actor,'transition',item['project'],t,dict(previous=old,status=new,reason=reason))
     return task(t,db)
 
@@ -166,7 +170,11 @@ def heartbeat(t,nonce):
         db.execute("UPDATE agent_instances SET heartbeat=? WHERE task=? AND state='RUNNING'",(now,t))
 
 
-def claim(t,worker='builder-general-01',night=False,cutoff=None):
+def check_dependencies(t,db):
+    require(not rows("SELECT requires FROM task_dependencies JOIN tasks ON requires=tasks.id WHERE task=? AND status NOT IN ('READY_FOR_HANDOFF','DONE')",t,db=db),'依赖尚未完成')
+
+
+def claim(t,worker='builder-general-01',night=False,cutoff=None,*,preflight=None):
     limits=config('budgets.yaml')
     with transaction() as db:
         item=task(t,db)
@@ -176,7 +184,7 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
         require(info['status']=='ACTIVE' and min(info['level'],config('autonomy.yaml')['level'])>=1,'项目不可执行')
         require(not one('SELECT stopped FROM organizations',db=db)['stopped'],'全局停止')
         require(item['status'] in ('READY','NEEDS_CHANGES') and approved(db,item),'任务不可领取或授权缺失')
-        require(not rows("SELECT requires FROM task_dependencies JOIN tasks ON requires=tasks.id WHERE task=? AND status NOT IN ('READY_FOR_HANDOFF','DONE')",t,db=db),'依赖尚未完成')
+        check_dependencies(t,db)
         if night:
             require(c['risk']=='low' and not protection(c) and approved(db,item,'night') and cutoff and time.time()<cutoff,'夜班范围或时间不合规')
         locks=rows('SELECT * FROM task_locks',db=db)
@@ -194,6 +202,8 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
         if item['attempt']>=c['budget']['max_attempts']:
             return transition(db,t,'BLOCKED','scheduler','开发次数已达上限')
         require(git(info['root'],'rev-parse','HEAD')==item['base'] and not git(info['root'],'status','--porcelain'),'源仓库有修改或基线已变更')
+        if preflight:
+            preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
         attempt=item['attempt']+1
         workspace=str(meta(p)/'workspaces'/f'{t}-{attempt}')
@@ -232,7 +242,11 @@ def recover():
             info={'exists':path.exists(),'revision':None,'dirty':None,'external':'禁止远程操作'}
             if (path/'.git').exists():
                 info.update(revision=git(path,'rev-parse','HEAD'),dirty=bool(git(path,'status','--porcelain')))
-            state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
+            if current['status']=='VERIFYING' and rows("""SELECT id FROM evidence WHERE task=? AND attempt=?
+                    AND revision=? AND result='PASS'""",t,current['attempt'],current['head'],db=db):
+                state=transition(db,t,'HANDOFF_BLOCKED','scheduler','验收后租约中断，请核对证据并重试交接',info)
+            else:
+                state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
             result.append([t,state['status'],info])
         db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE state='RUNNING' AND heartbeat<?",(now,now-config('budgets.yaml')['agent']['max_seconds']-60))
         audit(db,'scheduler','recover',details=result)

@@ -82,13 +82,15 @@ def current_reconfirmation(item,db,request_scope):
     root=Path(state['path'])
     clone=Path(project(item['project'],db)['root'])
     require(git(clone,'config','--local','--get','factory.source')==str(root),'registryConflict')
-    trees=host.worktrees(state['repo'])
-    main=matching(trees,state['default'])
-    tree=matching(trees,state['branch'])
-    require(main and main['main'] and main['instance']==state['primaryInstance'] and main['path']==str(root) and
-            tree and not tree['main'] and not tree['archived'] and tree['id']==state['tree'] and
-            tree['instance']==state['instance'] and tree['path']==state['workspace'],'registryConflict')
-    check_targets(state,main,tree)
+    # A controlling PTY can itself make the checkout occupied. Approval binds
+    # identity and evidence. Only execution requires an idle checkout.
+    require(host.default_branch(root,state['repository'])==state['default'],'registryConflict')
+    main,tree=target_identity(state)
+    require(main['instance']==state['primaryInstance'] and tree['instance']==state['instance'] and
+            tree['id']==state['tree'] and tree['path']==state['workspace'] and
+            (not state.get('owned') or tree['comment']==state['intent']),'registryConflict')
+    require(not main['active'] and not tree['active'],'treeBusy')
+    require(clean_tree(root,True)==git(root,'rev-parse','refs/heads/'+state['default']),'upstreamChanged')
     require(git(tree['path'],'branch','--show-current')==state['branch'] and
             clean_tree(Path(tree['path']),True)==item['head'],'staleReview')
     tip,_=remote(state['repository'],state['default'])
@@ -292,7 +294,6 @@ def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
     feature=Checkout(tree['path'],state['branch'],item['head'])
 
     def confirm_recovery():
-        check_targets(state,main,tree)
         confirm_proof(state,proof,tip)
         for target in (primary,managed,feature):
             target.verify(target.old)
@@ -301,6 +302,7 @@ def recover_delivery(item,state,record,main,tree,tip,proof,result,clone):
         require(git(clone,'show','-s','--format=%P','HEAD').split()==result['parents'] and
                 git(clone,'rev-parse','HEAD^{tree}')==result['tree']==git(clone,'rev-parse',item['head']+'^{tree}'),'mergeMissing')
         git(root,'merge-base','--is-ancestor',result['commit'],tip)
+        check_targets(state,main,tree)
 
     confirm_recovery()
     with transaction() as db:
@@ -346,7 +348,6 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
     expected={primary:local,managed:managed.old}
 
     def confirm(db,staged=False):
-        check_targets(state,main,tree)
         feature.verify(item['head'])
         require(clean_tree(feature.path,True)==item['head'],'dirtyTree')
         require(git(clone,'config','--local','--get','factory.source')==str(root),'registryConflict')
@@ -357,6 +358,7 @@ def synchronize(item,state,record,main,tree,tip,proof,result,clone,local,files):
         # While the managed index is staged its HEAD still denotes the old
         # commit. Rehash the frozen artifacts without accepting a dirty gate.
         report=files['paths'] if staged else gates(t,merged=expected[managed],db=db)
+        check_targets(state,main,tree)
         require(files==artifacts(item,report) and approved_handoff(item,state,scope,db,active=True),'staleReview')
         return report
 
@@ -488,14 +490,22 @@ def fast_forward(target,commit):
     target.verify(commit)
 
 
-def check_targets(state,main,tree):
+def target_identity(state):
     root=Path(state['path'])
     require(host.registration(root)['repo']==state['repo'] and host.origin(root)==state['repository'],'remoteIdentity')
     current=host.worktrees(state['repo'])
-    require(main['instance'] and tree['instance'] and not main['occupied'] and not tree['occupied'] and matching(current,state['default'])==main
-            and matching(current,state['branch'])==tree,'treeBusy')
+    main=matching(current,state['default'])
+    tree=matching(current,state['branch'])
+    require(main and main['main'] and main['path']==str(root) and main['instance'] and
+            tree and not tree['main'] and not tree['archived'] and tree['instance'],'registryConflict')
     require(git(root,'symbolic-ref','HEAD')=='refs/heads/'+state['default'] and
             git(root,'rev-parse','--abbrev-ref','@{upstream}')=='origin/'+state['default'],'upstreamChanged')
+    return main,tree
+
+
+def check_targets(state,main,tree):
+    primary,feature=target_identity(state)
+    require(not primary['occupied'] and not feature['occupied'] and primary==main and feature==tree,'treeBusy')
 
 
 def vacant(state):
@@ -739,6 +749,8 @@ def manage(op,params):
         require(state['owned'] and item['status']=='READY_FOR_HANDOFF' and gates(t)['result']=='PASS','staleReview')
         require(head in (item['base'],item['head']) and not upstream,'unpublished')
         target=Checkout(folder,branch,head)
+        check_targets(state,main,tree)
+        target.guard=lambda staged=False:check_targets(state,main,tree)
         git(folder,'-c','protocol.file.allow=always','fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head',str(clone),item['head'])
         require(clean_tree(folder,True)==head,'staleReview')
         check_targets(state,main,tree)
@@ -812,9 +824,15 @@ def manage(op,params):
     confirm_proof(state,proof,tip)
     require(files==artifacts(item,state['paths']),'staleReview')
     if checks_changed(state,proof):
-        pending=approval(item,'reconfirm',reconfirmation_scope(item,state,proof,files,result))
+        scope=reconfirmation_scope(item,state,proof,files,result)
+        receipt={}
+        pending=approval(item,'reconfirm',scope,receipt)
         if pending:
             return pending
+        confirm_proof(state,proof,tip)
+        require(files==artifacts(item,state['paths']),'staleReview')
+        check_targets(state,main,tree)
+        require(approval_id(None,item['project'],t,'policy','ade:reconfirm:'+branch,digest(scope))==receipt['decision'],'staleReview')
         state['checks']=proof
         checkpoint(item,record,state,'reconfirmed')
     else:
@@ -822,6 +840,7 @@ def manage(op,params):
             require(managed_state(item,db)==state,'staleReview')
             supersede_handoff(db,item)
     if tip!=state['synced']:
+        check_targets(state,main,tree)
         state.update(synced=tip)
         checkpoint(item,record,state,'tip-refreshed')
     if op=='sync':

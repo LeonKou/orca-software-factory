@@ -1,5 +1,7 @@
 """Exercise the deployed runtime with temporary Git remotes and no live provider or owner."""
+import errno
 import json
+import os
 import sqlite3
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
@@ -149,7 +151,33 @@ def exercise(root, strategy):
     bots = {role: dict(id=role) for role in config('agents.json')}
     save(bridge.BINDING, dict(platform='ade', cli='fixture', bots=bots))
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
-        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+        # A site capability failure must not count as a development attempt.
+        link = os.link
+        denied = errno.EOPNOTSUPP if strategy == 'merge' else errno.EPERM
+        name = 'change.patch' if strategy == 'merge' else 'notes.json'
+        def reject_link(src, dst):
+            if dst.name == name:
+                raise OSError(denied, os.strerror(denied))
+            return link(src, dst)
+        with patch.object(os, 'link', side_effect=OSError(denied, os.strerror(denied))):
+            refused(lambda: pipeline.run(task_id), 'handoffLink')
+        assert task(task_id)['attempt'] == 0 and not rows('SELECT id FROM agent_instances WHERE task=?', task_id)
+        with patch.object(os, 'link', reject_link):
+            for _ in range(2):
+                refused(lambda: pipeline.run(task_id), errno.errorcode[denied])
+                assert task(task_id)['status'] == 'HANDOFF_BLOCKED'
+                assert not rows('SELECT task FROM task_locks WHERE task=?', task_id)
+                assert pipeline.gates(task_id)['result'] == 'BLOCKED'
+        assert task(task_id)['attempt'] == 1
+        calls = rows('SELECT id FROM agent_instances WHERE task=?', task_id)
+        assert len(calls) == 2
+        evidence = live / rows('SELECT path FROM artifacts WHERE task=? AND kind=?', task_id, 'verification')[0]['path']
+        evidence.write_text('{}')
+        refused(lambda: pipeline.handoff(task_id), 'result')
+        subprocess.check_output([live/'ai-org', 'verify', task_id], text=True)
+        assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
+        assert rows('SELECT id FROM agent_instances WHERE task=?', task_id) == calls
+        assert len(rows('SELECT id FROM evidence WHERE task=?', task_id)) == 2
         item = task(task_id)
         head = item['head']
         notes = meta(project)/'releases'/task_id/head/'notes.json'
@@ -228,7 +256,14 @@ def exercise(root, strategy):
     pending = act('sync')
     assert pending['operation'] == 'reconfirm' and act('sync') == pending
     assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
-    approve(pending)
+    # The approval terminal can be attached to either checkout. Occupancy
+    # still blocks execution until the host reports both worktrees idle.
+    occupied = main if strategy == 'merge' else trees[1]
+    occupied['occupied'] = True
+    assert decide(pending['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
+    occupied['occupied'] = False
     record = meta(project)/'tasks'/(task_id+'.ade.json')
 
     def no_success():
@@ -458,7 +493,10 @@ def exercise(root, strategy):
     proof['checks'].append(999)
     refused(lambda: decide(renewed['decision']), 'staleReview')
     proof['checks'].pop()
+    occupied['occupied'] = True
     assert decide(renewed['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    occupied['occupied'] = False
     synced = act('sync')
     assert synced['recordApproval']['decision'] != obsolete
     approve(synced['recordApproval'])
@@ -494,7 +532,10 @@ def exercise(root, strategy):
     after_done = act('sync')
     assert record_merge(task_id, commit)['status'] == 'DONE'
     assert act('sync') == after_done
+    occupied['occupied'] = True
     assert decide(after_done['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    occupied['occupied'] = False
     assert act('sync')['checks'] == proof
     git(source, 'commit', '--allow-empty', '-qm', 'Later')
     git(source, 'push', 'origin', 'trunk')

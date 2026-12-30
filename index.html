@@ -181,6 +181,8 @@ const dictionary = {
  evidence:['Evidence','证据','証跡','증거'],video:['Play recording','播放录像','録画を再生','녹화 재생'],history:['History','历史','履歴','기록'],reviews:['Independent review','独立审查','独立レビュー','독립 검토'],criteria:['Acceptance criteria','验收条件','受入条件','인수 기준'],attempt:['Attempt','轮次','試行','시도'],quality:['Passed / total verifications','验收通过 / 总数','検証合格 / 合計','검증 통과 / 전체'],details:['Details','详情','詳細','상세'],
  stopped:['Dispatch stopped','已停派','実行停止中','실행 중단됨'],sourceData:['Original record','原始记录','元の記録','원본 기록'],
  MERGE_BLOCKED:['Post-merge recheck failed','合并后复核失败','マージ後の再確認に失敗','병합 후 재검사 실패'],
+ HANDOFF_BLOCKED:['Handoff blocked','交接受阻','引き渡し保留','인계 차단됨'],
+ handoffRetry:['Check hard-link support and write access in the handoff directory. Retry Prepare handoff. If the evidence changed, run Verify first.','请检查交接目录的硬链接支持和写权限，再选「准备交接」。验收证据变化时先选「重新验证」。','引き渡し先のハードリンク対応と書き込み権限を確認して引き渡しを再試行してください。証跡が変わった場合は再検証してください。','인계 폴더의 하드 링크 지원과 쓰기 권한을 확인한 후 인계를 다시 준비하세요. 증거가 바뀌면 먼저 검증하세요.'],
  BACKLOG:['Backlog','待规划','未着手','대기'],DISCOVERY:['Discovery','调研','調査','조사'],PLANNING:['Planning','规划','計画','계획'],READY:['Ready','已就绪','準備完了','준비됨'],IN_PROGRESS:['Building','开发中','開発中','개발 중'],CODE_REVIEW:['Review','审查中','レビュー','검토 중'],VERIFYING:['Verifying','验证中','検証中','검증 중'],NEEDS_CHANGES:['Rework','需返工','修正依頼','재작업'],AWAITING_APPROVAL:['Pending approval','待审批','承認待ち','승인 대기'],READY_FOR_HANDOFF:['Ready for handoff','待交接','引き継ぎ待ち','인계 대기'],DONE:['Merged','已合并','マージ済み','병합 완료'],PAUSED:['Paused','已暂停','一時停止','일시 정지'],BLOCKED:['Blocked','已阻塞','ブロック中','차단됨'],FAILED:['Failed','失败','失敗','실패'],CANCELLED:['Cancelled','已取消','取消済み','취소됨']
 }
 </script>
@@ -265,7 +267,7 @@ async function act(action,data={}) {
 }
 function lane(status) {
   if (['IN_PROGRESS','NEEDS_CHANGES'].includes(status)) return 1
-  if (['CODE_REVIEW','VERIFYING','MERGE_BLOCKED'].includes(status)) return 2
+  if (['CODE_REVIEW','VERIFYING','MERGE_BLOCKED','HANDOFF_BLOCKED'].includes(status)) return 2
   if (['AWAITING_APPROVAL','READY_FOR_HANDOFF'].includes(status)) return 3
   if (status==='DONE') return 4
   return 0
@@ -361,7 +363,7 @@ function paintCard(node,task) {
   const meta=element('div',undefined,'meta')
   meta.append(element('span',task.project),element('span',task.actor || '—','actor'))
   const state=element('span',translate(task.status),'state')
-  if(['BLOCKED','NEEDS_CHANGES','MERGE_BLOCKED','FAILED'].includes(task.status))state.classList.add('warn')
+  if(['BLOCKED','NEEDS_CHANGES','MERGE_BLOCKED','HANDOFF_BLOCKED','FAILED'].includes(task.status))state.classList.add('warn')
   node.replaceChildren(top,element('strong',task.title || task.id),state,meta)
   node.setAttribute('aria-label',[task.id,task.title,translate(task.status)].join(' · '))
 }
@@ -851,7 +853,10 @@ async function detailsPanel(task){
     const options=['gate']
     if(['READY','NEEDS_CHANGES'].includes(data.status))options.push('dispatch')
     if(['PAUSED','BLOCKED','AWAITING_APPROVAL'].includes(data.status))options.push('resumeTask')
-    if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED'].includes(data.status))options.push('pause','cancel')
+    if(data.status==='HANDOFF_BLOCKED'){
+      actions.append(element('p',translate('handoffRetry'),'warn'))
+      options.push('handoff','verify','cancel')
+    }else if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED'].includes(data.status))options.push('pause','cancel')
     if(data.status==='MERGE_BLOCKED')options.push('review','verify','explore','handoff')
     if(data.status==='READY_FOR_HANDOFF')options.push('review','verify','explore','handoff','merge-request')
     row(actions,...options.map(key=>button(key,()=>act(key,{task,run:run.value.trim()}))))

@@ -48,7 +48,9 @@ Use **Orca Desktop 1.4.248+** with a **Linux x86-64** execution host. Windows an
 
 In **Settings → Plugins**, search for **Software Factory**, select `leonkou.software-factory` and review its permissions. Enable the plugin and open **Setup**. It creates an empty factory offline. [Open the Orca listing](https://orca.dev/plugins/leonkou/orca-software-factory)
 
-Check for `/usr/bin/python3` (3.9+), SQLite JSON1, timezone data, Git and bubblewrap with working namespaces. The runtime needs a writable local filesystem and the Orca plugin service. Upgrades and restores use `renameat2`. The CLI task below skips the browser downloads.
+Check for `/usr/bin/python3` (3.9+), SQLite JSON1, timezone data, Git and bubblewrap with working namespaces. The runtime needs a writable local filesystem and the Orca plugin service. Upgrades and restores use `renameat2`. The CLI task below skips the browser downloads. The handoff directory must support hard links.
+
+Dispatch tests the task directory before calling a model. If the directory or hard-link check fails, use the path and error code to fix access, then retry dispatch. If publication fails after verification, the task shows `HANDOFF_BLOCKED`. Restore hard-link support and choose **Prepare handoff** to reuse the accepted candidate and its development attempt. Run **Verify** first if verification evidence changed.
 
 In **Agents & skills**, choose one setup for a fresh site. Model calls can share project context with your provider and incur charges.
 
@@ -133,6 +135,8 @@ Orca discovery checks enabled bots, registry identities, unique role names and s
 Use an authorized run to send a read-only challenge. The receipt checks the run, chat owner, thread, timestamps and challenge. Repeating the same run, role and identity reuses the receipt. Start a fresh run to test again. **Ask selected bot** sends a separate request with project context. OpenCode uses role-specific agents with isolated data directories, tool-deny permissions, deadlines and correlated receipts.
 
 **Decisions** opens a local Factory terminal after confirmation. Enter the operation and ID yourself. Recording a completed merge requires time-limited approval. The managed repository’s HEAD must match the merge commit, and its tree must match the accepted tree. A merge commit must have the approved base and candidate as parents. A squash commit must have the approved base as its parent and a verified, linked PR.
+
+You can reconfirm from the approval terminal in either checkout. The factory rechecks the owner, scope and evidence. Close terminals and finish active jobs in both worktrees before **Sync** or registration. Each write requires idle worktrees.
 
 </details>
 

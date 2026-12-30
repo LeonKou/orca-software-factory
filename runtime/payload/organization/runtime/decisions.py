@@ -131,7 +131,6 @@ def decide(did,action,minutes,conditions):
     state={'approve':'APPROVED','reject':'REJECTED','defer':'DEFERRED'}[action]
     if conditions and state=='APPROVED':
         state='CONDITIONAL'
-    now=time.time()
     with transaction() as db:
         current=one('SELECT * FROM decisions WHERE id=?',did,db=db)
         require(info==current,'状态已改变')
@@ -152,6 +151,8 @@ def decide(did,action,minutes,conditions):
                 from lifecycle import current_reconfirmation
                 target,summary=current_reconfirmation(item,db,scope)
             require((target,summary)==(info['target'],info['digest']),'staleReview')
+        require(terminal_context()==terminal,'确认期间控制终端发生变化')
+        now=time.time()
         db.execute('UPDATE decisions SET status=?,approved_by=?,resolved=?,expires=?,conditions=? WHERE id=?',(state,'Human Owner',now,now+60*minutes,conditions,did))
         audit(db,'Human Owner','DECISION_RESULT',info['project'],info['task'],dict(id=did,state=state,conditions=conditions,terminal=terminal,scope_digest=info['digest']))
         if state=='REJECTED' and registration:
