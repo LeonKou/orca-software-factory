@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Watch the Software Factory HUD simulator in Orca using synthetic data. 软件工厂并发光标与状态翻牌演示。">
+<title>演示视频 · Software Factory HUD</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    color: #effaff;
+    background-color: #060911;
+    background-image: linear-gradient(#00f0ff09 1px, transparent 1px), linear-gradient(90deg,#00f0ff09 1px, transparent 1px);
+    background-size: 32px 32px;
+    font: 15px/1.5 system-ui, sans-serif;
+  }
+  main { width: min(94vw, 1240px, max(640px, calc(155vh - 250px))); padding: 22px 0 }
+  header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; justify-content: space-between }
+  h1 { font: 700 clamp(19px, 3vw, 28px)/1.4 system-ui, sans-serif; margin: 0 }
+  h1 span { color: #00f0ff }
+  video { display: block; width: 100%; aspect-ratio: 16/10; margin: 16px 0; border: 1px solid #267486; background: #060911; box-shadow: 0 12px 52px #00d5ff0a }
+  header small { font: 13px monospace; color: #00ff9d }
+  a { color: #67ecff; text-underline-offset: 4px }
+  a:focus-visible, video:focus-visible { outline: 2px solid #ffb800; outline-offset: 3px }
+  nav { display: flex; gap: 16px; flex-wrap: wrap }
+  footer { font-size: 14px; color: #b7c9d5 }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Software Factory <span>HUD</span> · 软件工厂</h1>
+    <small>00:17 · 1600 × 1000 · 合成样例</small>
+  </header>
+  <video aria-label="软件工厂并发光标与状态翻牌演示" aria-describedby="description" controls autoplay muted playsinline preload="metadata" poster="poster.jpg">
+    <source src="HUD-demo.mp4" type='video/mp4; codecs="avc1.640028"'>
+    <source src="HUD-demo.webm" type='video/webm; codecs="vp9"'>
+    <a href="HUD-demo.mp4">观看 MP4</a>
+  </video>
+  <footer>
+    <span id="description">并发光标更新项目与指标，展开质量详情，停止后恢复快照。</span>
+    <nav aria-label="下载与安装">
+      <a href="HUD-demo.mp4" download>MP4</a>
+      <a href="HUD-demo.webm" download>WebM</a>
+      <a href="https://github.com/LeonKou/orca-software-factory#readme">README</a>
+      <a href="https://orca.dev/plugins/leonkou/orca-software-factory">Orca 插件页 ↗</a>
+    </nav>
+  </footer>
+</main>
+</body>
+</html>
