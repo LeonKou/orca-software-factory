@@ -9,8 +9,8 @@
 7. Keep the original Git repository independent. Export a patch, verification records and rollback baseline. Verify the approved merge and both parents before closing the task.
 
 <!-- factory-practice -->
-396925303e374401dd5812a1ae1a9f57a1678da7e76f47fb3dee47a45a5362f9
-## ADE 协作规范 · 2026.12.31.1
+067d4afe007bcaaec5f5672b63da3cc5b639fadf172c54a1f96f16b0ff32878c
+## ADE 协作规范 · 2026.12.31.2
 
 正式项目由当前 ADE 管理。派工或恢复先核实主机、项目登记、远端身份、真实默认分支、现有工作树与任务占用。复用匹配项，同名异源暂停。项目根目录读取目标主机配置。按项目和版本或任务归档。
 
@@ -25,4 +25,6 @@
 跨系统写入时，每步复核目标和最新授权证据。由写操作保护并发改动。中断后按实际完成位置对账，分清未发出、结果未知、部分完成和已完成。
 
 补偿前核实本次写入已成功及当前归属。结果未知时保留现场。按已提交的事实重建缓存，恢复交付时重新核对冻结候选、验收和授权。
+
+计划外自动返工从主交付首次审查回报起共用十分钟、一次修复与定向自测。原生角色使用技能目录下 python3 -IB role_entry.py 加已绑定命令。只从主任务执行 ./ai-org dispatch 任务ID，子任务用 delivery_task 关联。复测原反例、正常对照和受影响路径。新发现单列，严重风险阻断交付。暂停、缺证、超时或已解决时停派并一次汇报。最终独审由 ./ai-org review 任务ID 在待最终独审时执行。主人以签名决定恢复及绝对限额。
 <!-- /factory-practice -->

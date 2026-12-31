@@ -12,6 +12,8 @@ from adapters.codex import invoke, structured
 from gates.driver import identity, verify_code
 
 from gates import web
+import bounded
+import rework
 
 LOADED_DRIVER = identity()
 LOADED_WEB = web.identity()
@@ -68,6 +70,8 @@ def build(item):
     packet = dict(project_baseline=context(p)['baseline'],base_revision=item['base'],contract=c,
                   base=target.read_text() if target.exists() else '',previous=previous)
     if item['attempt']>1:
+        packet['original_blocker']=item['rework']['proof']
+        packet['targeted_checks']=['原反例','正常对照','冻结合同内受影响路径']
         previous = dict(item,attempt=item['attempt']-1)
         if source(previous).is_file():
             packet['previous_source']=source(previous).read_text()
@@ -83,6 +87,7 @@ def build(item):
         save(target,code.rstrip()+chr(10))
         git(workspace,'add','--',c['allowed_paths'][0])
         git(workspace,'commit','-qm',t+' local candidate')
+        lease(db,t,item['nonce'])
         head=git(workspace,'rev-parse','HEAD')
         db.execute('UPDATE tasks SET head=? WHERE id=?',(head,t))
         audit(db,'builder','candidate',p,t,dict(instance=result['instance'],revision=head))
@@ -90,7 +95,12 @@ def build(item):
     return task(t)
 
 
-def review(item):
+def review(item, *, nonce=None):
+    if item['status']=='CODE_REVIEW':
+        require(item['attempt']==1 and nonce,'reworkReviewNotPlanned')
+        lease(None,item['id'],nonce)
+    else:
+        require(item['status'] in (*RECHECK,rework.FINAL),'reworkReviewNotPlanned')
     execution_guard(item)
     path=scope(item)
     t,p=item['id'],item['project']
@@ -108,15 +118,37 @@ def review(item):
         current=execution_guard(item,db)
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
+        rework.report(db,current,'review',data['result'])
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
-        if current['status'] in RECHECK and data['result']!='PASS':
+        if current['status']==rework.FINAL:
+            if data['result']=='PASS':
+                transition(db,t,'VERIFYING','reviewer','最终独审通过')
+            else:
+                fail(db,t,encode(data),actor='reviewer')
+        elif current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
+    if data['result']=='PASS' and current['status']==rework.FINAL:
+        try:
+            folder=handoff(t)
+            with transaction() as db:
+                execution_guard(task(t,db),db)
+                transition(db,t,'READY_FOR_HANDOFF','release','最终独审与定向自测通过',folder)
+        except Exception as error:
+            with transaction() as db:
+                if task(t,db)['status']=='VERIFYING':
+                    fail(db,t,str(error)[:240],actor='release')
+            raise
     if data['result']=='PASS' and current['status'] in RECHECK:
         handoff(t,recheck=True)
     return data
 
 
-def verify(item,explore=False,*,delivery_guard=None):
+def verify(item,explore=False,*,delivery_guard=None,nonce=None):
+    if item['status'] in ('CODE_REVIEW','VERIFYING'):
+        require(nonce,'reworkLeaseRequired')
+        lease(None,item['id'],nonce)
+    else:
+        require(item['status'] in RECHECK,'reworkVerificationNotPlanned')
     execution_guard(item)
     path=scope(item)
     t,p=item['id'],item['project']
@@ -128,7 +160,10 @@ def verify(item,explore=False,*,delivery_guard=None):
     driver=web.identity() if ui else identity()
     require(driver==(LOADED_WEB if ui else LOADED_DRIVER),'验证驱动已变更，请重启验证进程')
     execution_guard(item)
-    result=web.verify_ui(path,c,dest.with_suffix('')) if ui else verify_code(path,c,explore)
+    if item['attempt']>1 and item['status']=='CODE_REVIEW':
+        result=bounded.self_test(path,c,dest.with_suffix(''))
+    else:
+        result=web.verify_ui(path,c,dest.with_suffix('')) if ui else verify_code(path,c,explore)
     scope(item)
     result.update(project_id=p,task_id=t,attempt_id=item['attempt'],revision=item['head'],environment=platform.platform()+' bwrap Python '+platform.python_version(),execution_time=time.time()-started,command_or_action='isolated CLI regression' if not explore else 'isolated CLI exploration',artifact_path=str(dest.relative_to(ROOT)),driver=driver,contract=digest(c),source=digest(path),at=started)
     if ui:
@@ -146,6 +181,7 @@ def verify(item,explore=False,*,delivery_guard=None):
         save(dest,clean(result))
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
+        rework.report(db,current,'verify',result['result'])
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
         if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
@@ -241,15 +277,25 @@ def run(t,night=False,cutoff=None):
     thread=threading.Thread(target=keepalive,daemon=True)
     thread.start()
     try:
+        if item['rework']:
+            with bounded.repair(item,nonce):
+                item=build(item)
+                evidence=verify(item,nonce=nonce)
+                with transaction() as db:
+                    current=lease(db,t,nonce)
+                    if evidence['result']!='PASS':
+                        return fail(db,t,evidence.get('error','定向自测失败'),evidence['artifact_path'])
+                    rework.note(db,current,'rework.resolved',dict(evidence=evidence['id'],revision=current['head']))
+                    return transition(db,t,rework.FINAL,'verifier','定向自测通过，待计划内最终独审',evidence['artifact_path'])
         item=build(item)
-        verdict=review(item)
+        verdict=review(item,nonce=nonce)
         with transaction() as db:
             lease(db,t,nonce)
             if verdict['result']=='PASS':
                 item=transition(db,t,'VERIFYING','reviewer','独立审查通过')
             else:
                 return fail(db,t,encode(verdict),actor='reviewer',pause=verdict['result']=='NEEDS_HUMAN')
-        evidence=verify(item)
+        evidence=verify(item,nonce=nonce)
         with transaction() as db:
             lease(db,t,nonce)
             if evidence['result']!='PASS' or verdict['result']!='PASS':

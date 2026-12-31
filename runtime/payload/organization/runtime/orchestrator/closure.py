@@ -10,7 +10,7 @@ from orchestrator.pipeline import gates
 LANES = {
     '待规划': ('BACKLOG','DISCOVERY','PLANNING','READY'),
     '开发中': ('IN_PROGRESS','NEEDS_CHANGES'),
-    '验证中': ('CODE_REVIEW','VERIFYING','MERGE_BLOCKED'),
+    '验证中': ('AWAITING_FINAL','CODE_REVIEW','VERIFYING','MERGE_BLOCKED'),
     '等待审批': ('READY_FOR_HANDOFF','AWAITING_APPROVAL'),
     '已合并': ('DONE',),
 }

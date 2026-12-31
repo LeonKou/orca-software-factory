@@ -34,6 +34,7 @@ for group,usage in [
     ('project-new project-takeover project-switch project-status project-audit project-pause project-archive project-resume context feature-map meditate','PROJECT'),
     ('project-register','PROJECT ABSOLUTE_PATH'),(' '.join(ANALYSIS),'PROJECT GOAL'),
     ('build fix refactor test integrate review verify regression explore prove gate handoff release reflect task pause cancel night-request','TASK'),
+    ('rework-scope','TASK LIMIT UNIX_DEADLINE'),('rework-authorize','TASK LIMIT UNIX_DEADLINE SIGNATURE'),
     ('merge-request','TASK'),('record-merge','TASK COMMIT'),
     ('budget decisions','[PROJECT]'),('dispatch','[TASK]'),('resume','[TASK]'),('approve reject defer','DECISION [MINUTES] [CONDITIONS]'),
     ('rollback','TASK'),('autopilot night-shift','[--preview]'),('learn','TASK PROBLEM REMEDY EVENT_ID'),
@@ -150,6 +151,11 @@ def execute(cmd,args):
     if cmd=='workflow': return route(*args)
     if cmd=='workflows': return dict(routes=config('routing.yaml'),runs=rows('SELECT * FROM flows'))
     if cmd in ('advance','block'): return advance(*args,error=cmd=='block')
+    if cmd in ('rework-scope','rework-authorize'):
+        from rework import owner_scope,authorize
+        target=(first,int(args[1]),int(args[2]))
+        if cmd=='rework-scope': return owner_scope(*target)
+        return authorize(*target,args[3])
     if cmd=='enqueue': return enqueue(read(Path(first)))
     if cmd=='merge-request': return request_record(first)
     if cmd=='record-merge': return record_merge(*args)
@@ -203,8 +209,8 @@ if __name__=='__main__':
     try:
         args=sys.argv[1:] or ['org-status']
         output=synopsis() if args==['--help'] else execute(args[0].lstrip('/'),args[1:])
-        print(json.dumps(output,ensure_ascii=False,indent=2))
-        if args[0].lstrip('/')!='block' and isinstance(output,dict) and (output.get('result') in ('BLOCKED','FAIL','NEEDS_HUMAN') or output.get('status') in ('BLOCKED','FAILED','NEEDS_CHANGES')):
+        print(encode(output) if args[0]=='rework-scope' else json.dumps(output,ensure_ascii=False,indent=2))
+        if args[0].lstrip('/')!='block' and isinstance(output,dict) and (output.get('result') in ('BLOCKED','FAIL','NEEDS_HUMAN') or output.get('status') in ('BLOCKED','FAILED','NEEDS_CHANGES','PAUSED')):
             sys.exit(2)
     except (Refused,ValueError,KeyError,TypeError,OSError,sqlite3.Error,subprocess.SubprocessError) as exc:
         print(encode(dict(status='BLOCKED',reason=str(exc)[:400])),file=sys.stderr)
