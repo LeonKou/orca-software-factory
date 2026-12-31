@@ -64,6 +64,11 @@ def transition(db,t,new,actor,reason,evidence=None):
     db.execute('INSERT INTO task_events(task,actor,previous,status,reason,at,revision,attempt,evidence,version) VALUES(?,?,?,?,?,?,?,?,?,?)',(t,actor,old,new,reason,now,item['head'] or item['base'],item['attempt'],encode(evidence),item['version']))
     kind,to={'IN_PROGRESS':('TASK_ASSIGN','builder'),'CODE_REVIEW':('TASK_PROGRESS','commander') if item['attempt']>1 else ('REVIEW_REQUEST','reviewer'),'VERIFYING':('VERIFY_REQUEST','verifier'),'NEEDS_CHANGES':('CHANGE_REQUEST','builder'),'BLOCKED':('TASK_BLOCKED','commander'),'READY_FOR_HANDOFF':('TASK_COMPLETE','release'),'AWAITING_APPROVAL':('DECISION_REQUEST','secretary')}.get(new,('TASK_PROGRESS','commander'))
     sender='commander' if kind in ('TASK_ASSIGN','REVIEW_REQUEST','VERIFY_REQUEST','CHANGE_REQUEST') else actor
+    if new=='CODE_REVIEW':
+        plan=stages.locked(db,item)
+        if plan and 'architecture' in plan['stages']:
+            kind,sender,to='REVIEW_REQUEST','commander','architect'
+            evidence=dict(revision=item['head'],contract=plan['contract'])
     if new=='AWAITING_FINAL':
         kind,sender,to='REVIEW_REQUEST','commander','reviewer'
     if new!='BLOCKED' or not rows("SELECT 1 FROM messages WHERE task=? AND id LIKE 'accept-%'",t,db=db):

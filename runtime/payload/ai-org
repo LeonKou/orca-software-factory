@@ -108,8 +108,13 @@ def execute(cmd,args):
         from adapters.bridge import BINDING, probe
         if BINDING.exists():
             cfg=read(BINDING)
+            # A fresh final call probes inside the metered adapter so an unsent
+            # failure is reconciled against the original task and stop policy.
             if cfg['platform']=='orca':
-                probe(cfg)
+                import rework
+                final=task(first) if cmd=='review' else None
+                if not final or final['status']!=rework.FINAL or rework.final_instance(None,final):
+                    probe(cfg)
                 if cfg.get('executor')=='native' and cmd in ('dispatch','build','fix','refactor','review'):
                     import re
                     require(re.fullmatch('run_[a-zA-Z0-9_-]+',os.environ.get('FACTORY_ORCA_RUN','')),'需要 FACTORY_ORCA_RUN')

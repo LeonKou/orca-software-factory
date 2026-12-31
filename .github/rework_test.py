@@ -71,7 +71,11 @@ def exercise(root):
                             acceptance_criteria=[condition or t], cases=cases,
                             budget=budget, **kw))
 
-    findings = [dict(severity='P1', location='cli.py:1', reason='original')]
+    def defect(arg='broken', severity='P1'):
+        return dict(severity=severity, location='cli.py:3', reason=arg+' must exit 1 with an error',
+                    case=dict(check='negative', args=[arg], exit=1, stdout=''))
+
+    findings = [defect()]
     calls = []
 
     def model(args, payload, timeout):
@@ -79,8 +83,15 @@ def exercise(root):
         assert 'private-calendar' not in payload
         calls.append(request['role'])
         code = "import sys\nfrom pathlib import Path\nif sys.argv[1] == 'invalid': sys.exit('error')\nif sys.argv[1] == 'save': Path('out.txt').write_text('ok')"
+        context = request['context'].get('input', request['context'])
+        blocker = context.get('original_blocker',{})
+        if request['role'] == 'builder' and blocker.get('kind') == 'review' and all('case' in f for f in blocker['failures']):
+            code = code.replace("== 'invalid'", "in ('invalid', 'broken', 'other')")
+        if request['role'] == 'architect':
+            code = json.dumps(dict(result='PASS', impact='Only the CLI validation branch changes',
+                                   recovery='Revert cli.py and verify persisted output'))
         if request['role'] == 'reviewer':
-            code = json.dumps(dict(result='PASS', findings=findings))
+            code = json.dumps(dict(result='PASS', findings=findings, checks=context.get('verified',{}).get('checks',[])))
         return dict(request, status='OK', thread=request['request'], result=code)
 
     def review_recovery():
@@ -93,7 +104,7 @@ def exercise(root):
 
         def prepare(t):
             save(bridge.BINDING, original)
-            findings[:] = [dict(severity='P1', location='cli.py:1', reason='initial failure')]
+            findings[:] = [defect()]
             add(t)
             assert pipeline.run(t)['status'] == 'NEEDS_CHANGES'
             assert pipeline.run(t)['status'] == 'AWAITING_FINAL'
@@ -108,7 +119,7 @@ def exercise(root):
             t = saved['request']['task']
             sends.append(t)
             question = dict(id='q', run_id=saved['run'], delivered_at=time.time())
-            verdict = dict(result='PASS', findings=[])
+            verdict = dict(result='PASS', findings=[], checks=saved['request']['context']['verified']['checks'])
             if t == 'DRIFT':
                 verdict = dict(result='FAIL', findings=[dict(severity='P1', location='cli.py:1', reason='fault')])
             answer = dict(id='a', run_id=saved['run'], delivered_at=time.time(),
@@ -195,7 +206,164 @@ def exercise(root):
         assert len(rework.records(None, current, 'rework.claim')) == 1
         print('native receipt drift, unsent FIFO, recovered thread and legacy handoff passed')
 
+    def owner_grant(name,deadline):
+        key = live/'decision-center/policies/rework-owner.pub'
+        private = root/'test-only.key'
+        signature = root/'grant.sig'
+        subprocess.run(['openssl', 'genrsa', '-out', private, '2048'], check=True, capture_output=True)
+        subprocess.run(['openssl', 'rsa', '-in', private, '-pubout', '-out', key], check=True, capture_output=True)
+        scope = rework.owner_scope(name, 1, deadline)
+        subprocess.run(['openssl', 'dgst', '-sha256', '-sign', private, '-out', signature],
+                       input=(encode(scope)+'\n').encode(), check=True)
+        return signature
+
+    def controls():
+        from intake import handle
+        from core import meta
+        import meter
+
+        def reply(t):
+            request = dict(kind='result',origin='owner',reference=t)
+            result = handle(request)['reply']
+            assert result == handle(request)['reply']
+            return result
+
+        for name in ('SAME','COMMENT','MISSING','EMPTY','PARTIAL'):
+            findings[:] = [defect(),defect('other','P0')]
+            if name == 'MISSING':
+                del findings[1]['case']
+            add(name, name+' requires invalid and broken to exit 1 with an error')
+            first = pipeline.run(name)
+            assert first['status']=='NEEDS_CHANGES'
+            original = pipeline.committed_source(first).decode()
+
+            def unchanged(args,payload,timeout):
+                answer = model(args,payload,timeout)
+                if name in ('SAME','COMMENT'):
+                    answer['result'] = original + ('# polish' if name=='COMMENT' else '')
+                return answer
+
+            with patch.object(bridge,'run',unchanged):
+                if name=='MISSING':
+                    denied(lambda:pipeline.run(name),'reworkMissingEvidence')
+                else:
+                    pipeline.run(name)
+            assert not rework.records(None,task(name),'rework.resolved')
+            if name in ('EMPTY','PARTIAL'):
+                assert task(name)['status']=='AWAITING_FINAL'
+                findings.clear()
+                def incomplete(args,payload,timeout):
+                    answer = model(args,payload,timeout)
+                    data = json.loads(answer['result'])
+                    data['checks'] = data['checks'][:1] if name=='PARTIAL' else []
+                    return dict(answer,result=encode(data))
+                with patch.object(bridge,'run',incomplete):
+                    assert pipeline.review(task(name))['result']=='FAIL'
+            assert reply(name)['payload']['status']=='BLOCKED'
+            assert pipeline.gates(name)['result']=='BLOCKED'
+            assert not rework.records(None,task(name),'rework.resolved')
+            assert not list((meta('counter')/'releases'/name).rglob('change.patch'))
+            print(name,task(name)['status'],task(name)['reason'][:120])
+
+        findings.clear()
+        add('CURRENT')
+        pipeline.run('CURRENT')
+        initial = reply('CURRENT')
+        findings[:] = [dict(severity='P2',location='cli.py:3',reason='follow up')]
+        pipeline.review(task('CURRENT'))
+        reviewed = reply('CURRENT')
+        assert [len(reviewed['payload'][k]) for k in ('evidence','usage','backlog')]==[4,3,1]
+        pipeline.verify(task('CURRENT'))
+        verified = reply('CURRENT')
+        assert len({receipt['message_id'] for receipt in (initial,reviewed,verified)})==3
+        report = pipeline.gates('CURRENT')
+        assert report['delivery']==verified['payload']['delivery']['files']
+        assert report['evidence']==verified['payload']['delivery']['evidence']
+        assert report['review'] in [a['path'] for a in reviewed['payload']['evidence']]
+        pipeline.handoff('CURRENT')
+        assert verified==reply('CURRENT')
+        for prefix in ('result','reply'):
+            assert len(rows("SELECT id FROM messages WHERE task='CURRENT' AND id LIKE ?",prefix+'-%'))==3
+        print('Same-state review, verify, current proof and three deduplicated receipt pairs passed')
+
+        findings[:] = [defect()]
+        add('CAP',stage_calls={'final':0})
+        pipeline.run('CAP')
+        current = pipeline.run('CAP')
+        for _ in range(2):
+            denied(lambda:pipeline.review(current),'reworkStageLimit')
+        cap = reply('CAP')['payload']
+        assert cap['reason']=='reworkStageLimit' and cap['next_step'] and len(cap['usage'])==3
+        assert len(rows("SELECT id FROM messages WHERE task='CAP' AND id LIKE 'reply-%'"))==1
+        add('STOP',budget={'max_calls':4})
+        pipeline.run('STOP')
+        current = pipeline.run('STOP')
+        with patch.object(bridge,'probe',side_effect=Refused('probe unavailable')):
+            for _ in range(2):
+                denied(lambda:pipeline.review(current),'probe unavailable')
+        stalled = reply('STOP')
+        assert stalled['payload']['stalled'] and 'probe unavailable' in stalled['payload']['reason']
+        assert '签名' in stalled['payload']['next_step']
+        denied(lambda:pipeline.review(current),'reworkStalled')
+        assert reply('STOP')==stalled and len(meter.counted(None,current))==3
+        control('pause','STOP')
+        deadline = int(time.time())+60
+        grant = owner_grant('STOP',deadline)
+        resumed = rework.authorize('STOP',1,deadline,grant)
+        assert resumed['head']==current['head'] and resumed['attempt']==2
+        findings.clear()
+        assert pipeline.review(resumed)['result']=='PASS'
+        assert reply('STOP')['payload']['status']=='READY_FOR_HANDOFF'
+        assert len(meter.counted(None,current))==4
+        print('Final cap rejection, two unsent failures, idempotent stop and signed final resume passed')
+
+    def limits():
+        import stages
+        import meter
+        findings.clear()
+        for limit in (0,1,2,50):
+            name = 'LIMIT'+str(limit)
+            current = add(name,budget={'max_calls':limit})
+            assert stages.locked(None,current)['budget']['max_calls']==min(12,limit)
+            if limit<2:
+                denied(lambda:pipeline.run(name),'reworkExhausted')
+                assert pipeline.gates(name)['result']=='BLOCKED'
+            else:
+                assert pipeline.run(name)['status']=='READY_FOR_HANDOFF'
+            assert len(meter.counted(None,current))==min(2,limit)
+            print(name,task(name)['status'],'sent',len(meter.counted(None,current)))
+        for invalid in (-1,True,1.5):
+            denied(lambda:add('INVALID',budget={'max_calls':invalid}),'invalidCallBudget')
+
+        for name,operation in [('HIGH','local'),('CRITICAL','production')]:
+            contract = dict(json.loads(task('LIMIT50')['contract']),id=name,risk='high',
+                            operation=operation,acceptance_criteria=[name])
+            enqueue(contract)
+            denied(lambda:pipeline.run(name),'授权缺失')
+            with transaction() as db:
+                db.execute("UPDATE decisions SET status='APPROVED',approved_by='Human Owner',expires=?,conditions='' WHERE task=?",
+                           (time.time()+600,name))
+            control('resume',name)
+            assert pipeline.run(name)['status']=='READY_FOR_HANDOFF'
+            plan=stages.locked(None,task(name))
+            assert plan['risk']==('L3' if name=='HIGH' else 'L4')
+            assert [r['stage'] for r in meter.counted(None,task(name))]==['build','architecture','review']
+            proof=live/pipeline.gates(name)['architecture']
+            saved=proof.read_bytes()
+            proof.unlink()
+            assert pipeline.gates(name)['result']=='BLOCKED'
+            denied(lambda:pipeline.handoff(name),'实例工件')
+            proof.write_bytes(saved)
+            assert pipeline.gates(name)['result']=='PASS'
+            print(name,'bound architect receipt, missing proof blocked and recovery passed')
+
     with patch.object(bridge, 'probe'), patch.object(bridge, 'run', model):
+        if sys.argv[1:] == ['limits']:
+            limits()
+            return
+        if sys.argv[1:] == ['controls']:
+            controls()
+            return
         if sys.argv[1:] == ['review-recovery']:
             with patch.dict(os.environ, FACTORY_ORCA_RUN='run_isolated'):
                 review_recovery()
@@ -222,19 +390,34 @@ def exercise(root):
         assert task('MAIN')['status'] == 'BLOCKED'
         assert pipeline.gates('MAIN')['result'] == 'BLOCKED'
         assert len(rework.records(None, task('MAIN'), 'rework.finding')) == 1
-        assert len(rework.records(None, task('MAIN'), 'rework.resolved')) == 1
+        assert not rework.records(None, task('MAIN'), 'rework.resolved')
+        assert len(rework.records(None, task('MAIN'), 'rework.tested')) == 1
         denied(lambda: control('resume', 'MAIN'), 'reworkOwnerRequired')
         print('12 reports, one claim, separate risk, final delivery blocked')
         add('REPAIR')
+        findings[:] = [defect(), defect('other','P0')]
         assert pipeline.run('REPAIR')['status'] == 'NEEDS_CHANGES'
         assert pipeline.run('REPAIR')['status'] == 'AWAITING_FINAL'
         findings.clear()
         assert pipeline.review(task('REPAIR'))['result'] == 'PASS'
         assert task('REPAIR')['status'] == 'READY_FOR_HANDOFF'
+        assert len(pipeline.gates('REPAIR')['regressions']) == 2
+        assert len(rework.records(None,task('REPAIR'),'rework.resolved')) == 1
+        original_test = live/pipeline.gates('REPAIR')['evidence']
+        saved_test = original_test.read_bytes()
+        checks = json.loads(saved_test)['regressions']
+        assert [(c['before']['exit_code'],c['replay']['actions'][0]['exit_code']) for c in checks]==[(0,1),(0,1)]
+        assert pipeline.verify(task('REPAIR'))['result']=='PASS'
+        original_test.write_text('{}')
+        assert pipeline.gates('REPAIR')['result']=='BLOCKED'
+        denied(lambda:pipeline.handoff('REPAIR'),'reworkMissingEvidence')
+        original_test.write_bytes(saved_test)
+        assert pipeline.gates('REPAIR')['result']=='PASS'
+        print('P1 and P0 reproduced at exit 0, repaired at exit 1, missing original test blocked after recheck')
         denied(lambda: pipeline.review(task('REPAIR')),'reworkResolved')
         add('DUPLICATE', ' repair ')
         denied(lambda: claim('DUPLICATE'), 'reworkUseMainTask')
-        findings.append(dict(severity='P1', location='cli.py:1', reason='original'))
+        findings.append(defect())
         add('RETRY')
         assert pipeline.run('RETRY')['status'] == 'NEEDS_CHANGES'
         assert pipeline.run('RETRY')['status'] == 'AWAITING_FINAL'
@@ -242,11 +425,14 @@ def exercise(root):
         with patch.object(pipeline, 'publish_delivery_file', side_effect=pipeline.DeliveryBlocked('link failed')):
             denied(lambda: pipeline.review(task('RETRY')), 'link failed')
         assert task('RETRY')['status'] == 'HANDOFF_BLOCKED'
+        from intake import handle
+        held = handle(dict(kind='result',origin='owner',reference='RETRY'))['reply']
+        assert held['payload']['reason']=='link failed' and 'handoff' in held['payload']['next_step']
         before_retry = list(calls)
         subprocess.check_output([live/'ai-org', 'handoff', 'RETRY'])
         assert task('RETRY')['status'] == 'READY_FOR_HANDOFF' and task('RETRY')['attempt'] == 2
         assert calls == before_retry and len(rework.records(None, task('RETRY'), 'rework.claim')) == 1
-        from intake import handle
+        assert handle(dict(kind='result',origin='owner',reference='RETRY'))['reply']['message_id'] != held['message_id']
         route=dict(origin='assistant',reference='delegated-fix')
         contract=dict(json.loads(task('MAIN')['contract']),id='FRESH',type='bug',
                       goal='Correct a single output line',acceptance_criteria=['FRESH'])
@@ -285,7 +471,7 @@ def exercise(root):
         assert task('ZERO')['attempt']==0
         print('650s repair, threshold enforcement, reuse, zero cap and repeated no-progress stop passed')
         print('initial development, repair, targeted tests and planned final review passed')
-        findings.append(dict(severity='P1', location='cli.py:1', reason='original'))
+        findings.append(defect())
         add('EXPIRED',budget={'rework_seconds': 90})
         assert pipeline.run('EXPIRED')['status'] == 'NEEDS_CHANGES'
         end = rework.window(None, task('EXPIRED'))['deadline']
@@ -298,14 +484,7 @@ def exercise(root):
         denied(lambda: claim('RACE'), '任务不可领取')
         denied(lambda: control('resume', 'RACE'), 'reworkOwnerRequired')
         deadline = int(time.time()) + 60
-        key = live/'decision-center/policies/rework-owner.pub'
-        private = root/'test-only.key'
-        signature = root/'grant.sig'
-        subprocess.run(['openssl', 'genrsa', '-out', private, '2048'], check=True, capture_output=True)
-        subprocess.run(['openssl', 'rsa', '-in', private, '-pubout', '-out', key], check=True, capture_output=True)
-        scope = rework.owner_scope('RACE', 1, deadline)
-        subprocess.run(['openssl', 'dgst', '-sha256', '-sign', private, '-out', signature],
-                       input=(encode(scope)+'\n').encode(), check=True)
+        signature = owner_grant('RACE',deadline)
         denied(lambda: rework.authorize('RACE', 2, deadline, signature), 'reworkSignature')
         rework.authorize('RACE', 1, deadline, signature)
         denied(lambda: rework.authorize('RACE', 1, deadline, signature), 'reworkInactive')

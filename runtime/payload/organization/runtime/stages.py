@@ -24,6 +24,10 @@ def plan(contract, base, root):
     if protected:
         level = max(level, 4 if protected in ('production', 'payment', 'migration', 'permissions', 'sensitive') else 2)
     caps = dict(build=1, review=1, repair=1, final=1, recheck=3, legacy=1)
+    steps = STEPS.copy()
+    if level >= 3:
+        caps['architecture'] = 2  # one assessment per candidate, including a repair
+        steps['architecture'] = ('architect', 'candidate impact and recovery assessment')
     overrides = contract.get('stage_calls', {})
     require(isinstance(overrides, dict) and overrides.keys() <= caps.keys(), 'invalidStageBudget')
     for name, value in overrides.items():
@@ -32,6 +36,9 @@ def plan(contract, base, root):
     checks = contract.get('required_checks', [])
     require(isinstance(checks, list) and all(isinstance(s, str) and s.strip() for s in checks), 'invalidChecks')
     budget = contract['budget']
+    site_limit = config('budgets.yaml')['task']['max_calls']
+    requested = budget.get('max_calls', site_limit)
+    require(type(requested) is int and requested >= 0, 'invalidCallBudget')
     if 'rework_seconds' in budget:
         require(type(budget['rework_seconds']) is int and 0 < budget['rework_seconds'] <= budget['max_minutes']*60,
                 'invalidReworkDeadline')
@@ -44,9 +51,9 @@ def plan(contract, base, root):
                 goal=contract['goal'], criteria=rework.criteria(contract), scope=contract['allowed_paths'],
                 risk='L'+str(level), owner='commander', supervisor='super-assistant',
                 approval=protected, checks=checks, stages={name: dict(role=role, exit=exit_condition)
-                    for name, (role, exit_condition) in STEPS.items()},
+                    for name, (role, exit_condition) in steps.items()},
                 budget=dict(budget, calls=caps, parallel=1, stalled=2,
-                            max_calls=config('budgets.yaml')['task']['max_calls']))
+                            max_calls=min(requested, site_limit)))
 
 
 def freeze(db, item):
@@ -64,9 +71,16 @@ def locked(db, item):
         return None  # Existing tasks keep their original policy.
     require(len(saved)==1, 'deliveryPlanChanged')
     frozen = saved[0]
-    require(frozen == plan(json.loads(item['contract']), item['base'], frozen['delivery']), 'deliveryPlanChanged')
+    expected = plan(json.loads(item['contract']), item['base'], frozen['delivery'])
+    if frozen != expected:
+        # Older v1 plans used the site cap and listed architect only as a role.
+        previous = json.loads(json.dumps(expected))
+        previous['stages'].pop('architecture', None)
+        previous['budget']['calls'].pop('architecture', None)
+        previous['budget']['max_calls'] = config('budgets.yaml')['task']['max_calls']
+        require(frozen == previous, 'deliveryPlanChanged')
     require(task(frozen['delivery'],db)['project']==item['project'],'deliveryPlanChanged')
-    return frozen
+    return expected
 
 
 def current(item):
@@ -86,6 +100,12 @@ def describe(db, t):
     root = task(frozen['delivery'], db) if frozen else rework.root_task(db, item)
     import meter
     comment=None
+    stage=current(root)
+    if root['status']=='CODE_REVIEW' and rows("""SELECT 1 FROM messages WHERE task=? AND version=?
+            AND json_extract(body,'$.to')='architect' AND NOT EXISTS
+            (SELECT 1 FROM messages WHERE task=? AND version=? AND json_extract(body,'$.from')='architect')""",
+            root['id'],root['version'],root['id'],root['version'],db=db):
+        stage='architecture'
     if root['status']=='READY_FOR_HANDOFF':
         from lifecycle import review_comment
         from orchestrator.pipeline import gates
@@ -93,7 +113,7 @@ def describe(db, t):
             comment=review_comment(root,db)
     return dict(review_comment=comment,usage=meter.journal(db,root['project'],root['id']), stalled=meter.stalled(db,root),
                 task=t, delivery=root['id'], plan=locked(db, root), status=root['status'],
-                stage=current(root), version=root['version'], reason=root['reason'], deadline=root['deadline'],
+                stage=stage, version=root['version'], reason=root['reason'], deadline=root['deadline'],
                 backlog=rework.records(db, root, 'delivery.backlog'),
                 evidence=rows('SELECT id,result,revision,driver,artifact FROM evidence WHERE task=? ORDER BY rowid',
                               root['id'], db=db))

@@ -1,7 +1,8 @@
 """Local request and reply mailbox. Routing never starts an agent."""
 import json
 import re
-from core import digest, one, require, rows, task, transaction
+import time
+from core import SECRET, audit, digest, one, require, rows, task, transaction
 import meter
 import stages
 
@@ -19,9 +20,9 @@ def accept(db, item, origin, reference):
     message(db,item,'TASK_ACCEPT',origin,'commander',payload,'accept-'+digest([origin,reference]))
 
 
-def publish(db, item, actor):
+def publish(db, item, actor, *, recovery=None):
     from scheduler.queueing import message
-    if item['status'] not in OUTCOMES:
+    if item['status'] not in OUTCOMES and not recovery:
         return
     if item['status']=='HANDOFF_BLOCKED' and actor=='reviewer':
         return  # An accepted final verdict is only a publication checkpoint.
@@ -34,13 +35,34 @@ def publish(db, item, actor):
     evidence = rows('SELECT id,kind,path,digest FROM artifacts WHERE project=? AND task=? ORDER BY rowid',
                     item['project'],t,db=db)
     calls = meter.journal(db,item['project'],t)
+    suggestions = rows("SELECT id,details FROM audit_logs WHERE task=? AND action='delivery.backlog' ORDER BY id",t,db=db)
     payload = dict(status=item['status'],revision=item['head'],base=item['base'],reason=item['reason'],
                    evidence=evidence,usage=calls,reference=route['reference'],
-                   backlog=rows("SELECT id FROM audit_logs WHERE task=? AND action='delivery.backlog'",t,db=db))
+                   backlog=[dict(id=row['id'],**json.loads(row['details'])) for row in suggestions])
+    if recovery:
+        payload.update(recovery)
+    elif item['status']=='BLOCKED' and any(code in item['reason'] for code in ('reworkStageLimit','reworkExhausted')):
+        payload['next_step']='冻结额度已用尽，请主人核对计划与调用账本，重新规划'
+    elif item['status']=='HANDOFF_BLOCKED':
+        payload['next_step']='核对交接证据和站点能力，修复后用 handoff 重试交接'
+    if item['status']=='READY_FOR_HANDOFF':
+        from orchestrator.pipeline import last_delivery
+        payload['delivery']=last_delivery(item,db)
     kind = 'TASK_COMPLETE' if item['status'] in ('READY_FOR_HANDOFF','DONE') else 'TASK_BLOCKED'
-    key = digest([t,item['version'],route])
+    key = digest([t,item['version'],route,payload])
     message(db,item,kind,actor,'commander',payload,'result-'+key)
     message(db,item,kind,'commander',route['origin'],dict(payload,source='result-'+key),'reply-'+key)
+    return 'reply-'+key
+
+
+def interrupted(db,item,actor,reason,next_step):
+    reason=SECRET.sub('[redacted]',reason)
+    recovery=dict(reason=reason,next_step=next_step,stalled=meter.stalled(db,item))
+    if item['reason']!=reason:
+        db.execute('UPDATE tasks SET reason=?,updated=? WHERE id=?',(reason,time.time(),item['id']))
+        audit(db,actor,'delivery.blocked',item['project'],item['id'],
+              dict(recovery,version=item['version'],revision=item['head']))
+    publish(db,item,actor,recovery=recovery)
 
 
 def handle(request):
@@ -65,14 +87,22 @@ def handle(request):
     with transaction() as db:
         accepted=one('SELECT task FROM messages WHERE id=?','accept-'+digest([origin,reference]),db=db)
         item=task(accepted['task'],db)
-        replies=rows("SELECT body FROM messages WHERE task=? AND id LIKE 'reply-%' ORDER BY version DESC LIMIT 1",
-                     item['id'],db=db)
+        if item['status']=='READY_FOR_HANDOFF':
+            from orchestrator.pipeline import committed_delivery
+            committed_delivery(item,db)
+            # Reconcile older mailboxes by the committed content, including same-version rechecks.
+            key=publish(db,item,'release')
+            replies=rows('SELECT body FROM messages WHERE id=?',key,db=db)
+        else:
+            replies=rows("""SELECT body FROM messages WHERE task=? AND version=? AND id LIKE 'reply-%'
+                         AND json_extract(body,'$.payload.reason') IS ? ORDER BY rowid DESC LIMIT 1""",
+                         item['id'],item['version'],item['reason'],db=db)
+            if not replies and item['status']=='HANDOFF_BLOCKED':
+                # The process may have stopped after accepting the verdict but before publication.
+                key=publish(db,item,'release')
+                replies=rows('SELECT body FROM messages WHERE id=?',key,db=db)
         reply=json.loads(replies[0]['body']) if replies else None
         if reply:
             require(reply['to']==origin and reply['payload']['reference']==reference,'invalidOrigin')
-            if reply['version']!=item['version']:
-                reply=None
-            elif item['status']=='READY_FOR_HANDOFF':
-                from orchestrator.pipeline import committed_delivery
-                committed_delivery(item,db)
+            require(reply['version']==item['version'],'invalidReplyVersion')
         return dict(task=item['id'],current=item['status'],reply=reply)

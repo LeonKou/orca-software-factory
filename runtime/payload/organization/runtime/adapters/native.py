@@ -22,7 +22,7 @@ def job(key):
 def submit(cfg,request,*,before_send=None):
     run_id=os.environ.get('FACTORY_ORCA_RUN','')
     require(re.fullmatch('run_[a-zA-Z0-9_-]+',run_id),'缺少当前获准运行 FACTORY_ORCA_RUN')
-    require(request['role'] in ('builder','reviewer') and request['task'],'仅对已派工的 Builder 和 Reviewer 启用原生信道')
+    require(request['role'] in ('builder','reviewer','architect') and request['task'],'仅对已派工的开发、架构评估与审查启用原生信道')
     import rework
     instance=request['request']
     rework.check_instance(request)

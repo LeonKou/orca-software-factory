@@ -26,7 +26,9 @@ def daily(db, p):
                      AND json_extract(details,'$.provider')='orca:native' AND at>=?""", today-1200, db=db)
     active = set()
     recorded = set()
-    calls = rows('SELECT project FROM agent_instances WHERE started>=?', today, db=db)
+    calls = rows("""SELECT project FROM agent_instances i WHERE started>=? AND NOT EXISTS
+        (SELECT 1 FROM audit_logs a WHERE a.action='call.settle' AND a.task IS i.task AND a.project=i.project
+         AND json_extract(a.details,'$.instance')=i.id AND json_extract(a.details,'$.state')='UNSENT')""", today, db=db)
     for record in native:
         entry = json.loads(record['details'])
         key = entry['instance']
@@ -82,6 +84,15 @@ def progress(db, item, result, evidence):
     audit(db, 'scheduler', action, item['project'], item['id'], dict(evidence=evidence, cause=cause, result=result))
 
 
+def counted(db, item):
+    ledger = journal(db, item['project'], item['id'])
+    instances = rows('SELECT id FROM agent_instances WHERE project=? AND task=?',
+                     item['project'], item['id'], db=db)
+    require({row['id'] for row in instances} == {entry['instance'] for entry in ledger},
+            'deliveryReservationMissing')
+    return [entry for entry in ledger if entry['state'] != 'UNSENT']
+
+
 def check_claim(db, item):
     plan = stages.locked(db, item)
     if not plan:
@@ -89,7 +100,7 @@ def check_claim(db, item):
     require(plan['delivery']==item['id'], 'reworkUseMainTask '+plan['delivery'])
     require(not stalled(db,item), 'reworkStalled')
     phase = stages.current(item)
-    used = [r for r in journal(db, item['project'], item['id']) if r['state']!='UNSENT']
+    used = counted(db, item)
     require(not any(r['state'] in ('RESERVED','SENT') for r in used), 'reworkInFlight')
     if phase in ('build','repair'):
         pressure=daily(db,item['project'])
@@ -106,7 +117,7 @@ def reserve(db, p, item, instance, role, goal, provider, deadline):
     stage = 'advisory'
     if item:
         plan = stages.locked(db,item)
-        stage = stages.current(item)
+        stage = 'architecture' if role == 'architect' else stages.current(item)
         if stage=='accept':
             stage='recheck'
         if stage=='final' and rows("SELECT 1 FROM task_events WHERE task=? AND previous='HANDOFF_BLOCKED' AND status=?",
@@ -122,7 +133,7 @@ def reserve(db, p, item, instance, role, goal, provider, deadline):
             limits.append(threshold(used+1,cap))
             limits.append(threshold(len(ledger)+1,plan['budget']['max_calls']))
         # Changes to task number, instance, owner, thread or SHA cannot buy another call.
-        context = None
+        context = item['attempt'] if stage == 'architecture' else None
         if stage=='recheck':
             state = managed_state(item,db)
             require(item['attempt']==1 or state.get('merged') or state.get('recovery'), 'reworkResolved')

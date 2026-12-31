@@ -52,7 +52,7 @@ def note(db, item, action, details):
     audit(db, 'scheduler', action, item['project'], item['id'], details)
 
 
-def evidence(db, item, kind):
+def evidence(db, item, kind, *, include_source=False):
     key = (item['id'], item['attempt'], item['head'])
     if kind == 'review':
         proof = rows('''SELECT r.*,a.path,a.digest FROM reviews r JOIN agent_instances i ON i.id=r.instance
@@ -65,18 +65,34 @@ def evidence(db, item, kind):
         return None
     row = proof[0]
     path = ROOT / row['path']
-    if ROOT not in path.parents or path.resolve() != path or not path.is_file() or digest(path) != row['digest']:
+    if ROOT not in path.parents or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+        return None
+    raw = path.read_bytes()
+    if digest(raw) != row['digest']:
         return None
     if kind == 'review':
-        failures = [f for f in json.loads(row['findings']) if f['severity'] in ('P0', 'P1')]
+        from adapters.codex import structured
+        receipt = json.loads(raw)
+        findings = json.loads(row['findings'])
+        if receipt['instance'] != row['instance'] or structured(receipt)['findings'] != findings:
+            return None
+        if records(db,item,'delivery.v1') and (receipt.get('revision') != item['head'] or
+                receipt.get('contract') != digest(json.loads(item['contract'])) or
+                receipt.get('attempt') != item['attempt'] or receipt.get('task') != item['id'] or
+                receipt.get('project') != item['project'] or receipt.get('role') != 'reviewer'):
+            return None
+        failures = [f for f in findings if f['severity'] in ('P0', 'P1')]
     else:
         data = json.loads(row['details'])
-        if data.get('contract') != digest(json.loads(item['contract'])) or data.get('result') != 'FAIL':
+        if data != json.loads(raw) or data.get('contract') != digest(json.loads(item['contract'])) or data.get('result') != 'FAIL':
             return None
         failures = [data.get('error')] if data.get('error') and data.get('actions') else []
     if not failures:
         return None
-    return dict(kind=kind, id=row['id'], artifact=row['digest'], revision=item['head'], failures=failures)
+    proof = dict(kind=kind, id=row['id'], artifact=row['digest'], revision=item['head'], failures=failures)
+    if include_source and kind == 'review':
+        proof['source'] = receipt.get('source')
+    return proof
 
 
 def report(db, item, kind, result):
@@ -216,8 +232,8 @@ def authorize(t, limit, deadline, signature):
         if item['status'] == 'NEEDS_CHANGES':
             transition(db, t, 'PAUSED', 'owner', 'signed rework adjustment')
         if item['checkpoint'] == FINAL and item['status'] == 'PAUSED':
-            resolved = records(db, item, 'rework.resolved')
-            require(resolved and resolved[-1]['revision'] == item['head'], 'reworkMissingEvidence')
+            tested = records(db, item, 'rework.tested') or records(db, item, 'rework.resolved')
+            require(tested and tested[-1]['revision'] == item['head'], 'reworkMissingEvidence')
             return transition(db, t, FINAL, 'owner', 'signed final review resume')
         ready = transition(db, t, 'READY', 'owner', 'signed rework resume')
         require(item['attempt'] < json.loads(item['contract'])['budget']['max_attempts'], 'reworkExhausted')
@@ -268,6 +284,10 @@ def start_instance(db, item, role, instance):
     state = item['status']
     if role == 'builder':
         require(state == 'IN_PROGRESS', 'reworkLeaseRequired')
+    elif role == 'architect':
+        import stages
+        plan = stages.locked(db, item)
+        require(state == 'CODE_REVIEW' and plan and 'architecture' in plan['stages'], 'architectureNotPlanned')
     else:
         require(role == 'reviewer' and (state in (FINAL, 'READY_FOR_HANDOFF', 'MERGE_BLOCKED') or
                 (state == 'CODE_REVIEW' and item['attempt'] == 1)), 'reworkReviewNotPlanned')
@@ -290,5 +310,6 @@ def check_instance(request, instance=None):
     require(row == dict(task=item['id'], project=item['project'], role=request['role'], state='RUNNING') and
             time.time() < request['deadline'] and item['project'] == request['project'], 'reworkInactive')
     require((request['role'] == 'builder' and item['status'] == 'IN_PROGRESS') or
+            (request['role'] == 'architect' and item['status'] == 'CODE_REVIEW') or
             (request['role'] == 'reviewer' and item['status'] in ('CODE_REVIEW', FINAL, 'READY_FOR_HANDOFF', 'MERGE_BLOCKED')),
             'reworkInactive')
