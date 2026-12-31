@@ -76,6 +76,11 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         audit(db,role,'return',p,t,dict(instance=instance,state=state,result=detail))
 
     dispatched=False
+
+    def mark_dispatched():
+        nonlocal dispatched
+        dispatched=True
+
     try:
         if t:
             execution_guard(bound_task)
@@ -90,8 +95,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             require(remaining>1,'原生调用时间不足')
             request=bridge.packet(cfg,role,p,t,instance,goal,context,remaining)
             request['deadline']=min(request['deadline'],deadline)
-            dispatched=True
-            thread,tokens,result=submit(cfg,request)
+            thread,tokens,result=submit(cfg,request,before_send=mark_dispatched)
         elif kind=='orca':
             with tempfile.TemporaryDirectory(prefix='ai-org-packet-') as directory:
                 env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TMPDIR','HTTPS_PROXY','HTTP_PROXY','NO_PROXY','SSL_CERT_FILE','OPENAI_API_KEY')}

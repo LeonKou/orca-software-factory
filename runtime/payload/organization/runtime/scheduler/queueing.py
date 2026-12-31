@@ -46,7 +46,13 @@ def transition(db,t,new,actor,reason,evidence=None):
         from orchestrator.closure import merge_proof
         evidence=merge_proof(db,item,evidence)
     release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
-    require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
+    legacy_review=old=='HANDOFF_BLOCKED' and new==rework.FINAL and actor=='reviewer'
+    if legacy_review:
+        from orchestrator.pipeline import gates
+        check_dependencies(t,db)
+        require(gates(t,db=db).get('legacyReview'),'reworkReviewNotPlanned')
+        require(item['deadline'] and item['deadline']>time.time(),'执行时间预算已用尽')
+    require(new in EDGES[old] or exceptional or closure or release or legacy_review,f'禁止跳转 {old} → {new}')
     if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED','HANDOFF_BLOCKED'):
         supersede_handoff(db,item)
     now=time.time()
@@ -58,7 +64,7 @@ def transition(db,t,new,actor,reason,evidence=None):
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
         db.execute('UPDATE tasks SET owner=NULL WHERE id=?',(t,))
-        if old=='HANDOFF_BLOCKED':
+        if old=='HANDOFF_BLOCKED' and not legacy_review:
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND n=?',(now,new,t,item['attempt']))
         else:
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))

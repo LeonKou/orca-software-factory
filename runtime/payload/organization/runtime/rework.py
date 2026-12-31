@@ -4,7 +4,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from core import ROOT, read, audit, digest, encode, one, project, require, rows, task, transaction
+from core import ROOT, audit, digest, encode, one, project, require, rows, task, transaction
 
 
 WINDOW = 600
@@ -214,9 +214,14 @@ def authorize(t, limit, deadline, signature):
 
 
 def final_instance(db, item):
+    # A legacy handoff reopens review on the same attempt and revision. Keep
+    # subsequent pause/resume versions in the same send/reconciliation window.
+    start = one("""SELECT coalesce(max(version),0) AS version FROM task_events
+                   WHERE task=? AND previous='HANDOFF_BLOCKED' AND status=?""",
+                item['id'], FINAL, db=db)['version']
     unsent = {entry['instance'] for entry in records(db, item, 'rework.unsent')}
     for entry in reversed(records(db, item, 'rework.invoke.reviewer')):
-        if entry['instance'] in unsent:
+        if entry['version'] < start or entry['instance'] in unsent:
             continue
         if rows('SELECT 1 FROM task_events WHERE task=? AND version=? AND status=? AND attempt=? AND revision=?',
                 item['id'], entry['version'], FINAL, item['attempt'], item['head'], db=db):
@@ -228,14 +233,19 @@ def final_receipt(item, source):
     if not instance:
         return None
     from adapters.native import reconcile_final
-    reconcile_final(item, instance, source)
+    native_reply = reconcile_final(item, instance, source)
     result = one("""SELECT i.result,i.thread,a.digest FROM agent_instances i JOIN artifacts a
         ON a.path=i.result AND a.task=i.task AND a.project=i.project AND a.kind=i.role
         WHERE i.id=? AND i.task=? AND i.project=? AND i.role='reviewer' AND i.state='DONE'""",
         instance, item['id'], item['project'])
     path = ROOT / result['result']
-    require(path.resolve() == path and ROOT in path.parents and digest(path) == result['digest'], 'reworkMissingEvidence')
-    receipt = read(path)
+    require(path.resolve() == path and ROOT in path.parents, 'reworkMissingEvidence')
+    raw = path.read_bytes()
+    require(digest(raw) == result['digest'], 'reworkMissingEvidence')
+    receipt = json.loads(raw)
+    if native_reply is not None:
+        require(receipt['thread'] == native_reply['thread'] and receipt['result'] == native_reply['result'],
+                'reworkMissingEvidence')
     require(receipt['instance'] == instance and receipt['thread'] == result['thread'] and
             receipt['role'] == 'reviewer' and receipt.get('revision') == item['head'] and
             receipt.get('source') == digest(source.encode()), 'reworkMissingEvidence')

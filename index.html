@@ -855,7 +855,7 @@ async function detailsPanel(task){
     if(data.status==='AWAITING_APPROVAL')options.push('resumeTask')
     if(data.status==='HANDOFF_BLOCKED'){
       actions.append(element('p',translate('handoffRetry'),'warn'))
-      options.push('handoff','verify','cancel')
+      options.push('handoff','review','verify','cancel')
     }else if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED'].includes(data.status))options.push('pause','cancel')
     if(data.status==='AWAITING_FINAL')options.push('review')
     if(data.status==='MERGE_BLOCKED')options.push('review','verify','explore','handoff')

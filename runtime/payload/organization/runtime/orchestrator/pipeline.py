@@ -112,6 +112,12 @@ def build(item):
 
 
 def review(item, *, nonce=None):
+    if item['status']=='HANDOFF_BLOCKED':
+        # Only a previously accepted, unbound legacy review can be replaced here.
+        with transaction() as db:
+            current=execution_guard(item,db)
+            require(current['head']==item['head'],'版本过期')
+            item=transition(db,current['id'],rework.FINAL,'reviewer','升级后复审缺少源码绑定的旧报告')
     if item['status']=='CODE_REVIEW':
         require(item['attempt']==1 and nonce,'reworkReviewNotPlanned')
         lease(None,item['id'],nonce)
@@ -224,12 +230,16 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         require(builder['project']==item['project'] and r['owner_task']==t and r['owner_project']==item['project'],'审查实例归属不符')
         require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
         require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
-        require(digest(ROOT/r['path'])==one("SELECT digest FROM artifacts WHERE path=? AND project=? AND task=? AND kind='reviewer'",r['path'],item['project'],t,db=db)['digest'],'审查工件变化')
-        receipt=read(ROOT/r['path'])
+        raw=(ROOT/r['path']).read_bytes()
+        require(digest(raw)==one("SELECT digest FROM artifacts WHERE path=? AND project=? AND task=? AND kind='reviewer'",r['path'],item['project'],t,db=db)['digest'],'审查工件变化')
+        receipt=json.loads(raw)
         require(receipt['instance']==r['instance'] and receipt['thread']==r['thread'] and
-                receipt['role']=='reviewer' and receipt.get('source')==digest(committed_source(item)) and
-                receipt.get('revision')==item['head'],'审查输入或实例不符')
-        checks['5']='PASS'
+                receipt['role']=='reviewer','审查输入或实例不符')
+        legacy=item['status']=='HANDOFF_BLOCKED' and 'source' not in receipt and 'revision' not in receipt
+        if not legacy:
+            require(receipt.get('source')==digest(committed_source(item)) and
+                    receipt.get('revision')==item['head'],'审查输入或实例不符')
+            checks['5']='PASS'
         ev=one('SELECT e.*,a.path,a.digest,a.task AS artifact_task,a.project AS artifact_project,a.kind FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',*key,db=db)
         require(ev['artifact_task']==t and ev['artifact_project']==item['project'] and ev['kind']=='verification','验收工件归属不符')
         data=read(ROOT/ev['path'])
@@ -250,6 +260,9 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
         checks['8']='PASS'
+        if legacy:
+            report.update(legacyReview=True,reason='旧审查缺少源码绑定，请重新独审')
+            return report
         require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or
                 (rebuild and item['status'] in ('MERGE_BLOCKED','HANDOFF_BLOCKED')),'禁止交付当前状态')
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
