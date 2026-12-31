@@ -7,6 +7,7 @@ from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 import rework
 import stages
+import meter
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
@@ -233,9 +234,6 @@ def _claim(t,worker,night,cutoff,preflight=None):
         if preflight:
             preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
-        frozen=stages.locked(db,item)
-        if frozen:
-            require(frozen['delivery']==t, 'reworkUseMainTask '+frozen['delivery'])
         state=rework.reserve(db,item,nonce)
         require(time.time()<deadline,'reworkExpired')
         attempt=item['attempt']+1
@@ -294,6 +292,9 @@ def recover():
             else:
                 state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
             result.append([t,state['status'],info])
-        db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE state='RUNNING' AND heartbeat<?",(now,now-config('budgets.yaml')['agent']['max_seconds']-60))
+        stale=now-config('budgets.yaml')['agent']['max_seconds']-60
+        for row in rows("SELECT * FROM agent_instances WHERE state='RUNNING' AND heartbeat<?",stale,db=db):
+            meter.settle(db,row['project'],row['task'],row['id'],'INTERRUPTED')
+            db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE id=?",(now,row['id']))
         audit(db,'scheduler','recover',details=result)
         return result

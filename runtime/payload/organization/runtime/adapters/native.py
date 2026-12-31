@@ -180,6 +180,8 @@ def reconcile_final(item,instance,source):
                 '禁止复用旧上下文')
         response=dict(role='reviewer',instance=instance,thread=thread,result=reply['result'],
                       tokens=reply.get('tokens'),revision=item['head'],source=digest(source.encode()))
+        response.update(project=p,task=t,base=current['base'],attempt=current['attempt'],
+                        contract=digest(json.loads(current['contract'])))
         path=meta(p)/'reports'/(instance+'.json')
         detail=save(path,response)
         artifact(db,p,t,'reviewer',path)
@@ -187,4 +189,5 @@ def reconcile_final(item,instance,source):
         db.execute("UPDATE agent_instances SET state='DONE',ended=?,heartbeat=?,thread=?,result=? WHERE id=?",
                    (now,now,thread,detail,instance))
         audit(db,'reviewer','return',p,t,dict(instance=instance,state='DONE',result=detail,recovered=True))
+        audit(db,'reviewer','call.recovered',p,t,dict(instance=instance,state='DONE'))
         return reply

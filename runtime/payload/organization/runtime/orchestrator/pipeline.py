@@ -172,6 +172,8 @@ def verify(item,explore=False,*,delivery_guard=None,nonce=None):
     else:
         require(item['status'] in (*RECHECK,'HANDOFF_BLOCKED'),'reworkVerificationNotPlanned')
     execution_guard(item)
+    import meter
+    require(not meter.stalled(None,item),'reworkStalled')
     path=scope(item)
     t,p=item['id'],item['project']
     c=json.loads(item['contract'])
@@ -496,6 +498,13 @@ def reconcile_run(item,nonce,exc):
 
 
 def run(t,night=False,cutoff=None):
+    if task(t)['status']=='READY_FOR_HANDOFF':
+        with transaction() as db:
+            item=task(t,db)
+            execution_guard(item,db)
+            result=committed_delivery(item,db)
+            audit(db,'scheduler','delivery.reuse',item['project'],t,dict(revision=item['head'],evidence=last_delivery(item,db)['evidence']))
+            return result
     if task(t)['status']=='HANDOFF_BLOCKED':
         require(not night,'请在任务详情重试交接')
         handoff(t)

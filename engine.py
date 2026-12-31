@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = '5ca3c26f0590a6333773cd6c2a00cba09b0d923295ddf6921c0b30d60a9c4ad2'
-INDEX = '8f9378b390febfac750547db758b5e19866c0fbb66fb2f4806aa77cfee05a608'
+MANIFEST = 'bb1c6362bf95126520b3d95f4d6cc9c8f651f344a42f2ebb33047b718e4a1a23'
+INDEX = 'bde21d2d30b23282dbe4f661c9045c0b718d9d8c784d805d1b2320932e14b49b'
 DEPLOY = '0163df477c67e9de81f2ad23ef6ce03dfba9fb68d7503ea6606eaca0bf8f4af9'
 PUBLIC_PREVIOUS = {'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
              '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
@@ -359,7 +359,9 @@ def verify_binding(root):
     cfg=document(root/'data/platform.json')
     if cfg['platform']=='ade':
         adapter=plain(root/'data/opencode/bridge.py')
-        check(cfg['cli']==str(adapter) and sha(adapter)==sha(Path(__file__).with_name('opencode_adapter.py')),'integrity')
+        compatible={sha(Path(__file__).with_name('opencode_adapter.py')),
+                    '75fb987807c1d1a09175d24a137c146020707a099a7190ab9694fbbd862c2691'}
+        check(cfg['cli']==str(adapter) and sha(adapter) in compatible,'integrity')
         binary=check(shutil.which('opencode'),'cliMissing')
         check(document(adapter.parent/'provider.json')['binary']==str(Path(binary).resolve()),'integrity')
     else:

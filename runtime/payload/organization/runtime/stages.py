@@ -1,6 +1,6 @@
 """One frozen plan per delivery. Task events are the only stage cursor."""
 import json
-from core import audit, config, digest, one, require, rows, task
+from core import audit, config, digest, require, rows, task
 from decisions import protection
 import rework
 
@@ -23,7 +23,7 @@ def plan(contract, base, root):
     level = {'low': 1, 'medium': 2, 'high': 3}[contract['risk']]
     if protected:
         level = max(level, 4 if protected in ('production', 'payment', 'migration', 'permissions', 'sensitive') else 2)
-    caps = dict(build=1, review=1, repair=1, final=1, recheck=2)
+    caps = dict(build=1, review=1, repair=1, final=1, recheck=3, legacy=1)
     overrides = contract.get('stage_calls', {})
     require(isinstance(overrides, dict) and overrides.keys() <= caps.keys(), 'invalidStageBudget')
     for name, value in overrides.items():
@@ -57,9 +57,9 @@ def locked(db, item):
         require(not rows("SELECT 1 FROM task_events WHERE task=? AND status='PLANNING' AND reason=?",
                          item['id'], VERSION, db=db), 'deliveryPlanMissing')
         return None  # Existing tasks keep their original policy.
-    frozen, = saved
-    require(frozen['version'] == VERSION and frozen['base'] == item['base'] and
-            frozen['contract'] == digest(json.loads(item['contract'])), 'deliveryPlanChanged')
+    require(len(saved)==1, 'deliveryPlanChanged')
+    frozen = saved[0]
+    require(frozen == plan(json.loads(item['contract']), item['base'], frozen['delivery']), 'deliveryPlanChanged')
     return frozen
 
 
@@ -78,7 +78,9 @@ def describe(db, t):
     item = task(t, db)
     frozen = locked(db, item)
     root = task(frozen['delivery'], db) if frozen else rework.root_task(db, item)
-    return dict(task=t, delivery=root['id'], plan=locked(db, root), status=root['status'],
+    import meter
+    return dict(usage=meter.journal(db,root['project'],root['id']), stalled=meter.stalled(db,root),
+                task=t, delivery=root['id'], plan=locked(db, root), status=root['status'],
                 stage=current(root), version=root['version'], reason=root['reason'], deadline=root['deadline'],
                 backlog=rework.records(db, root, 'delivery.backlog'),
                 evidence=rows('SELECT id,result,revision,driver,artifact FROM evidence WHERE task=? ORDER BY rowid',

@@ -76,6 +76,8 @@ def evidence(db, item, kind):
 
 
 def report(db, item, kind, result):
+    import meter
+    meter.progress(db,item,result,kind)
     if item['status'] in ('READY_FOR_HANDOFF', 'MERGE_BLOCKED', FINAL) or item['attempt'] > 1:
         if result != 'PASS':
             note(db, item, 'rework.finding', dict(kind=kind, result=result, revision=item['head']))
@@ -85,7 +87,7 @@ def report(db, item, kind, result):
     first = one('SELECT min(at) AS at FROM reviews WHERE task=? AND attempt=?',
                 item['id'], item['attempt'], db=db)['at']
     first = first if first is not None else time.time()
-    note(db, item, 'rework.open', dict(first=first, deadline=first + WINDOW, contract=digest(json.loads(item['contract'])),
+    note(db, item, 'rework.open', dict(first=first, deadline=meter.repair_end(db,item,first), contract=digest(json.loads(item['contract'])),
                                         proof=evidence(db, item, kind), result=result))
 
 
@@ -105,12 +107,17 @@ def window(db, item):
     grants = records(db, item, 'rework.owner')
     if grants:
         state.update(limit=grants[-1]['limit'], deadline=grants[-1]['deadline'])
+    explicit = json.loads(item['contract'])['budget'].get('rework_seconds')
+    if explicit:
+        state['deadline'] = min(state['deadline'], state['first']+explicit)
     return state
 
 
 def permit(db, item):
     main = root_task(db, item)
     require(main['id'] == item['id'], 'reworkUseMainTask ' + main['id'])
+    import meter
+    meter.check_claim(db,item)
     if not item['attempt']:
         require(item['status'] == 'READY', 'reworkMissingEvidence')
         return None

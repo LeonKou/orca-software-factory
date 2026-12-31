@@ -63,11 +63,13 @@ def exercise(root):
              dict(check='regression', args=['again'], exit=0, stdout='')]
 
     def add(t, condition=None, **kw):
+        budget=dict(max_attempts=3, max_minutes=30, max_changed_lines=30)
+        budget.update(kw.pop('budget',{}))
         return enqueue(dict(id=t, project_id='counter', title='Save', goal='Persist valid arguments',
                             type='feature', priority='P1', risk='low', allowed_paths=['cli.py'],
                             verification_profile='python-cli', required_evidence=[c['check'] for c in cases],
                             acceptance_criteria=[condition or t], cases=cases,
-                            budget=dict(max_attempts=3, max_minutes=30, max_changed_lines=30), **kw))
+                            budget=budget, **kw))
 
     findings = [dict(severity='P1', location='cli.py:1', reason='original')]
     calls = []
@@ -200,14 +202,15 @@ def exercise(root):
         add('MAIN')
         assert pipeline.run('MAIN')['status'] == 'NEEDS_CHANGES'
         before = rework.window(None, task('MAIN'))
-        assert before['deadline'] == before['first'] + 600
+        assert before['deadline'] == task('MAIN')['deadline'] > before['first'] + 600
         add('CHILD', ' Main ')
         denied(lambda: claim('CHILD'), 'reworkUseMainTask')
         add('SPLIT', delivery_task='MAIN')
         denied(lambda: claim('SPLIT'), 'reworkUseMainTask')
         denied(lambda: pipeline.review(task('MAIN')), 'reworkReviewNotPlanned')
         denied(lambda: rework.advisory('counter'), 'reworkTaskRequired')
-        assert pipeline.run('MAIN')['status'] == 'AWAITING_FINAL'
+        with patch('time.time', return_value=before['first']+650):
+            assert pipeline.run('MAIN')['status'] == 'AWAITING_FINAL'
         assert calls == ['builder', 'reviewer', 'builder']
         for i in range(11):
             denied(lambda: claim('MAIN', 'worker-' + str(i)), '任务不可领取')
@@ -243,9 +246,27 @@ def exercise(root):
         assert calls == before_retry and len(rework.records(None, task('RETRY'), 'rework.claim')) == 1
         add('FRESH')
         assert pipeline.run('FRESH')['status'] == 'READY_FOR_HANDOFF'
+        import meter
+        from stages import describe
+        counts = len(calls)
+        assert pipeline.run('FRESH')['status']=='READY_FOR_HANDOFF' and len(calls)==counts
+        with transaction() as db:
+            snapshot=describe(db,'FRESH')
+            assert snapshot['stage']=='accept' and len(snapshot['usage'])==2
+            assert all(r['state']=='DONE' and r['cost_usd_micros'] is None for r in snapshot['usage'])
+            assert meter.repair_end(db,dict(task('FRESH',db)),time.time())==task('FRESH',db)['deadline']
+            assert [meter.threshold(n,100) for n in (69,70,85,100)]==['open','warn','finish','stop']
+            for _ in range(2):
+                meter.progress(db,task('FRESH',db),'FAIL','verify')
+            assert meter.stalled(db,task('FRESH',db))
+        denied(lambda: pipeline.verify(task('FRESH')), 'reworkStalled')
+        add('ZERO',stage_calls={'build':0})
+        denied(lambda: claim('ZERO'), 'reworkStageLimit')
+        assert task('ZERO')['attempt']==0
+        print('650s repair, threshold enforcement, reuse, zero cap and repeated no-progress stop passed')
         print('initial development, repair, targeted tests and planned final review passed')
         findings.append(dict(severity='P1', location='cli.py:1', reason='original'))
-        add('EXPIRED')
+        add('EXPIRED',budget={'rework_seconds': 90})
         assert pipeline.run('EXPIRED')['status'] == 'NEEDS_CHANGES'
         end = rework.window(None, task('EXPIRED'))['deadline']
         with patch('time.time', return_value=end):

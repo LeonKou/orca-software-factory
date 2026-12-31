@@ -113,11 +113,8 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
     from core import context, one, project as info
     require(cfg['platform']=='orca' and run_id,'需要 Orca 运行标识')
     require(not one('SELECT stopped FROM organizations')['stopped'] and info(project)['status']=='ACTIVE','停止或项目未激活')
-    limits=config('budgets.yaml')
-    daily=time.time()-(time.time()+28800)%86400
-    sent=[read(f)['request'] for f in (ROOT/'data/outbox').glob('native-*.json') if f.stat().st_mtime>=daily]
-    require(len(sent)+one('SELECT count(*) n FROM agent_instances WHERE started>=?',daily)['n']<limits['organization']['max_calls_day'],'原生调用预算已用尽')
-    require(sum(r['project']==project for r in sent)+one('SELECT count(*) n FROM agent_instances WHERE project=? AND started>=?',project,daily)['n']<limits['project']['max_calls_day'],'项目调用预算已用尽')
+    from core import transaction
+    import meter
     from rework import advisory
     advisory(project)
     role_skill(role)
@@ -131,8 +128,10 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
         req={k:req[k] for k in ('protocol','request','project','task','role','bot','skill_sha256','deadline')}
         body=('软件工厂便携版原生只读连通性测试。仅根据本次校验请求答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
     record=ROOT/'data/outbox'/(req['request']+'.json')
-    save(record,dict(request=req,run=run_id,state='SUBMITTING'))
-    advisory(project)
+    with transaction() as db:
+        meter.reserve(db,project,None,req['request'],role,goal,'orca:native',req['deadline'])
+        save(record,dict(request=req,run=run_id,state='SUBMITTING'))
+        meter.sent(db,project,None,req['request'])
     receipt=run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new','--to','bot:'+req['bot'],'--subject',req['request'],'--body-file','-','--json'],body,30)
     require(receipt.get('ok',True),'原生消息提交失败')
     saved_run=receipt.get('result',{}).get('run_id') or run_id
@@ -155,7 +154,19 @@ def native_receive(cfg,key):
     _,reply=find_reply(cfg,saved)
     data=json.loads(reply['body'])
     validate_reply(req,data)
-    save(record,dict(saved,state='RECEIVED',reply=data,message=reply['thread_id'],response=reply['id']))
+    from core import transaction
+    import meter
+    with transaction() as db:
+        advisory(req['project'],db)
+        from core import one, project
+        require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(req['project'],db)['status']=='ACTIVE','deliveryInactive')
+        require(time.time()<req['deadline'],'迟到回执')
+        current=read(record)
+        if current['state']=='RECEIVED':
+            require(current['reply']==data,'deliveryReceiptConflict')
+            return data
+        meter.settle(db,req['project'],None,key,'DONE')
+        db.after_commit.append(lambda: save(record,dict(saved,state='RECEIVED',reply=data,message=reply['thread_id'],response=reply['id'])))
     return data
 
 

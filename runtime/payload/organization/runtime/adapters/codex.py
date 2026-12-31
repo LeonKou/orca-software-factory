@@ -7,6 +7,7 @@ from pathlib import Path
 from core import ORG, ROOT, artifact, audit, clean, config, digest, encode, meta, one, project, read, require, rows, save, task, transaction, uid
 from scheduler.queueing import execution_guard
 import rework
+import meter
 from adapters import bridge
 
 
@@ -35,18 +36,12 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
     limits=config('budgets.yaml')
     start=time.time()
     instance=uid(role)
-    today=start-(start+28800)%86400
+    bound_task=None
     with transaction() as db:
         require(not one('SELECT stopped FROM organizations',db=db)['stopped'],'全局停止')
         require(project(p,db)['status'] not in ('PAUSED','ARCHIVED','BLOCKED'),'项目不可调度')
         def count(where,*args):
             return one('SELECT count(*) AS n FROM agent_instances WHERE '+where,*args,db=db)['n']
-        sent=[read(f)['request'] for f in (ROOT/'data/outbox').glob('native-*.json') if f.stat().st_mtime>=today]
-        require(len(sent)+count('started>=?',today)<limits['organization']['max_calls_day'],'组织调用预算已用尽')
-        require(sum(r['project']==p for r in sent)+count('project=? AND started>=?',p,today)<limits['project']['max_calls_day'],'项目调用预算已用尽')
-        require(count("state='RUNNING'")<limits['agent']['max_inflight'],'实例并发已满')
-        if not t:
-            rework.advisory(p,db)
         if t:
             bound_task=task(t,db)
             item=execution_guard(bound_task,db)
@@ -60,6 +55,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             deadline=min(item['deadline'],deadline or item['deadline'])
         timeout=min(limits['agent']['max_seconds'],(deadline or start+3600)-start)
         require(timeout>1,'执行时间预算已用尽')
+        meter.reserve(db,p,bound_task,instance,role,user_goal,kind,start+timeout)
         db.execute('INSERT INTO agent_instances(id,role,project,task,started,heartbeat,state,model) VALUES(?,?,?,?,?,?,?,?)',(instance,role,p,t,start,start,'RUNNING','orca:native' if native else kind+':'+effort))
         audit(db,role,'invoke',p,t,dict(instance=instance,effort=effort))
     args=[cfg.get('codex'),'exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--json']
@@ -68,17 +64,29 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
     args+=['-c','mcp_servers.codegraph.enabled=false','-c','web_search="disabled"','-c','model_reasoning_effort='+effort,'-']
     thread=None
     tokens=None
+    usage={}
+    model=None
 
     def finish(db,state,detail):
         ended=time.time()
-        db.execute('UPDATE agent_instances SET ended=?,heartbeat=?,state=?,tokens=?,thread=?,result=? WHERE id=?',
+        meter.settle(db,p,t,instance,state if dispatched else 'UNSENT',usage,model)
+        changed=db.execute("UPDATE agent_instances SET ended=?,heartbeat=?,state=?,tokens=?,thread=?,result=? WHERE id=? AND state='RUNNING'",
                    (ended,ended,state,tokens,thread,detail,instance))
+        require(changed.rowcount==1,'deliveryInactive')
         audit(db,role,'return',p,t,dict(instance=instance,state=state,result=detail))
 
     dispatched=False
 
     def mark_dispatched():
         nonlocal dispatched
+        with transaction() as db:
+            if t:
+                execution_guard(bound_task,db)
+            else:
+                rework.advisory(p,db)
+            require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(p,db)['status']=='ACTIVE','deliveryInactive')
+            require(one('SELECT state FROM agent_instances WHERE id=?',instance,db=db)['state']=='RUNNING','deliveryInactive')
+            meter.sent(db,p,t,instance)
         dispatched=True
 
     try:
@@ -102,7 +110,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                 env['PATH']=os.defpath+os.pathsep+str(Path(cfg['codex']).parent)
                 if t:
                     execution_guard(bound_task)
-                dispatched=True
+                mark_dispatched()
                 proc=bounded.run(args,cwd=directory,input=prompt,capture_output=True,text=True,timeout=timeout,env=env)
             result=''
             for line in proc.stdout.splitlines():
@@ -116,6 +124,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                         result=item['text']
                 if event['type']=='turn.completed':
                     usage=event.get('usage') or {}
+                    model=event.get('model')
                     if 'input_tokens' in usage:
                         tokens=usage['input_tokens']+usage['output_tokens']
             require(proc.returncode==0 and thread and result,'Codex 调用失败，退出码 '+str(proc.returncode))
@@ -125,10 +134,19 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             request=bridge.packet(cfg,role,p,t,instance,goal,context,timeout)
             if t:
                 request['deadline']=min(request['deadline'],deadline)
-            dispatched=True
+            mark_dispatched()
             reply=bridge.run([cfg['cli']],encode(request),timeout)
             thread,tokens,result=bridge.validate_reply(request,reply)
+            usage=reply.get('usage') or {}
+            model=reply.get('model')
+            if isinstance(usage,dict):
+                usage=dict(usage,requested_model=reply.get('requested_model'),steps=reply.get('steps'))
+            if isinstance(usage,dict) and all(type(usage.get(k)) is int and usage[k]>=0 for k in meter.FIELDS[:2]):
+                tokens=usage['input_tokens']+usage['output_tokens']
         response=clean(dict(role=role,thread=thread,tokens=tokens,result=result,instance=instance))
+        if t:
+            response.update(project=p,task=t,base=bound_task['base'],attempt=bound_task['attempt'],
+                            contract=digest(json.loads(bound_task['contract'])))
         if role=='reviewer' and t:
             response.update(reviewed)
         path=meta(p)/'reports'/(instance+'.json')
@@ -145,6 +163,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         return response
     except BaseException as error:
         with transaction() as db:
+            if one('SELECT state FROM agent_instances WHERE id=?',instance,db=db)['state']!='RUNNING':
+                raise
             if not dispatched and t:
                 rework.note(db,bound_task,'rework.unsent',dict(instance=instance))
             finish(db,'FAILED',type(error).__name__)
