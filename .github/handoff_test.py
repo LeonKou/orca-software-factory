@@ -16,7 +16,7 @@ def exercise(root, strategy):
     import lifecycle
     from lifecycle import operate
     from operations import control
-    from orchestrator import pipeline
+    from orchestrator import closure, pipeline
     from orchestrator.closure import record_merge, request_record
     from scheduler.queueing import enqueue
 
@@ -27,6 +27,20 @@ def exercise(root, strategy):
             assert reason in str(error), error
         else:
             raise AssertionError('Expected refusal: ' + reason)
+
+    def review_proof(*pages):
+        with patch.object(host, 'command', return_value=pages), patch.object(host, 'github', side_effect=github_checks):
+            return host.reviews('test/repo', 7, branch, 'trunk', head)
+
+    def github_checks(repo, suffix):
+        assert repo == 'test/repo'
+        if suffix == '/pulls/7':
+            return pr
+        if suffix == '/commits/'+head+'/check-runs?per_page=100':
+            return dict(total_count=1, check_runs=[dict(id=12, head_sha=head, conclusion='success')])
+        if suffix == '/commits/'+head+'/status?per_page=100':
+            return dict(total_count=1, statuses=[dict(id=13, state='success')])
+        raise AssertionError(suffix)
 
     def approve(receipt):
         with transaction() as db:
@@ -158,8 +172,26 @@ def exercise(root, strategy):
     main = dict(id='main', instance='primary', path=str(source), branch='trunk', main=True,
                 children=[], active=False, occupied=False, comment='', archived=False)
     trees = [main]
-    proof = dict(pr=7, head=head, base=base, reviewers=['peer'], reviewIds=[11], checks=[12],
-                 statuses=[13], mergeable='clean', merge=None, url='https://github.com/test/repo/pull/7')
+    repo = dict(full_name='test/repo')
+    pr = dict(number=7, merged=False, state='open', draft=False, user=dict(login='owner'),
+              html_url='https://github.com/test/repo/pull/7', mergeable_state='clean',
+              base=dict(sha=base, ref='trunk', repo=repo), head=dict(sha=head, ref=branch, repo=repo))
+    proof = review_proof([])
+    assert proof['reviewers'] == proof['reviewIds'] == []
+    assert proof['checks'] == [12] and proof['statuses'] == [13]
+    peer = dict(state='APPROVED', user=dict(login='peer'), commit_id=head, id=11)
+    assert review_proof([dict(peer, user=pr['user'])]) == proof
+    assert review_proof([dict(peer, commit_id=base)]) == proof
+    refused(lambda: review_proof([dict(peer, state='CHANGES_REQUESTED')], [peer]), 'staleReview')
+    with patch.dict(pr, number=8):
+        refused(lambda: review_proof([]), 'staleReview')
+    with patch.dict(pr['head'], sha=base):
+        refused(lambda: review_proof([]), 'staleReview')
+    with patch.dict(pr['base'], ref='other'):
+        refused(lambda: review_proof([]), 'staleReview')
+    if strategy == 'merge':
+        proof = review_proof([peer])
+        assert proof['reviewers'] == ['peer'] and proof['reviewIds'] == [11]
     host.registration = lambda root: dict(repo='repo')
     host.origin = lambda root: 'test/repo'
     host.default_branch = lambda *args: 'trunk'
@@ -266,7 +298,7 @@ def exercise(root, strategy):
         assert git(target, 'rev-parse', 'parallel') == git(target, 'rev-parse', 'trunk') == base
         assert 'synced' not in read(meta(project)/'tasks'/(task_id+'.ade.json'))
         git(target, 'switch', 'trunk')
-    drift(clone, 'reviewIds')
+    drift(clone, 'reviewIds' if strategy == 'merge' else 'statuses')
     assert git(source, 'rev-parse', 'HEAD') == commit
     partial = rows("SELECT details FROM audit_logs WHERE action='ade.sync-partial'")
     positions = json.loads(partial[-1]['details'])['positions']
@@ -327,6 +359,36 @@ def exercise(root, strategy):
     assert synced['recordApproval'] == committed and read(record)['synced'] == commit
     assert len(rows("SELECT id FROM audit_logs WHERE action='ade.sync'")) == 1
     approve(synced['recordApproval'])
+
+    # Even with a valid owner receipt and optional peer approval, only the
+    # independent review for this attempt and candidate can authorize registration.
+    with transaction() as db:
+        for change in (
+            "DELETE FROM reviews WHERE task=?",
+            "UPDATE reviews SET revision='stale' WHERE task=?",
+            "UPDATE reviews SET attempt=attempt+1 WHERE task=?",
+            """UPDATE agent_instances SET thread=(SELECT thread FROM agent_instances
+               WHERE role='builder' AND task=?1) WHERE role='reviewer' AND task=?1""",
+        ):
+            db.execute('SAVEPOINT invalid_review')
+            db.execute(change, (task_id,))
+            refused(lambda: closure.merge_proof(db, item, commit), '门禁')
+            db.execute('ROLLBACK TO invalid_review')
+            db.execute('RELEASE invalid_review')
+
+    with patch.dict(proof, merge=base):
+        refused(lambda: record_merge(task_id, commit), 'mergeMissing')
+    with patch.dict(proof, base=head):
+        refused(lambda: record_merge(task_id, commit), 'staleReview')
+
+    def changed_tree(path, *args):
+        if args == ('rev-parse', commit+'^{tree}'):
+            return git(path, 'rev-parse', base+'^{tree}')
+        return git(path, *args)
+
+    with patch.object(closure, 'git', changed_tree):
+        refused(lambda: record_merge(task_id, commit), '合并树与验收版本不同')
+    assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
         findings.append(dict(severity='P1', location='cli.py:1', reason='review again'))
         assert pipeline.review(item)['result'] == 'FAIL'
@@ -419,6 +481,8 @@ def engine(action, **kwargs):
 
 
 if __name__ == '__main__':
+    # Imports into the verified live tree must not create unlisted .pyc files.
+    sys.dont_write_bytecode = True
     script = Path(__file__).resolve().parents[1]/'engine.py'
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
