@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'd3f9cbef94d955c5a591c6a449a560a1517fd81d2f471a152be7c81b09037673'
-INDEX = '6eb08e5d03b146c9d56892d5421fbdececacf43af54a32a9b41998d9f548ff00'
+MANIFEST = '5ca3c26f0590a6333773cd6c2a00cba09b0d923295ddf6921c0b30d60a9c4ad2'
+INDEX = '8f9378b390febfac750547db758b5e19866c0fbb66fb2f4806aa77cfee05a608'
 DEPLOY = '0163df477c67e9de81f2ad23ef6ce03dfba9fb68d7503ea6606eaca0bf8f4af9'
 PUBLIC_PREVIOUS = {'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
              '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
@@ -451,7 +451,7 @@ def operate(root):
         return cli(root,action)
     if action=='resumeTask':
         return cli(root,'resume',task)
-    if action in ('dispatch','review','verify','explore','gate','handoff','merge-request','pause','cancel'):
+    if action in ('stage','dispatch','review','verify','explore','gate','handoff','merge-request','pause','cancel'):
         if action in ('dispatch','review') and cfg.get('executor')=='native':
             run_id=REQUEST.get('run','')
             check(re.fullmatch('run_[a-zA-Z0-9_-]+',run_id),'runId')

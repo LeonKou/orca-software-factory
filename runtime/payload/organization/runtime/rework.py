@@ -18,22 +18,23 @@ def criteria(contract):
 
 def root_task(db, item):
     contract = json.loads(item['contract'])
+    frozen = records(db, item, 'delivery.v1')
+    if frozen:
+        return task(frozen[0]['delivery'], db)
     target = criteria(contract)
     parent = contract.get('delivery_task')
     if parent:
         main = task(parent, db)
         require(main['project'] == item['project'] and main['id'] != item['id'], 'invalidDelivery')
-        return main
+        return root_task(db, main)
     for other in rows('SELECT * FROM tasks WHERE project=? ORDER BY created,rowid', item['project'], db=db):
         if other['id'] == item['id']:
             break
-        if other['status'] == 'DONE' or (other['status'] == 'CANCELLED' and not other['attempt']):
+        if other['status'] == 'CANCELLED' and not other['attempt']:
             continue
         previous = json.loads(other['contract'])
         if not previous.get('delivery_task') and criteria(previous) == target:
-            if other['status'] == 'CANCELLED' and not records(db, other, 'rework.open'):
-                continue
-            return other
+            return root_task(db, other)
     return item
 
 

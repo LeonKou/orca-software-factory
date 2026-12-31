@@ -19,6 +19,7 @@ from gates.driver import identity, verify_code
 from gates import web
 import bounded
 import rework
+import stages
 
 LOADED_DRIVER = identity()
 LOADED_WEB = web.identity()
@@ -82,17 +83,14 @@ def build(item):
     require(workspace.resolve()==workspace and not workspace.exists(),'工作区已存在')
     git(repo,'worktree','add','-q','-b',branch(item),str(workspace),item['base'])
     target = source(item)
-    previous=rows("SELECT reason,evidence FROM task_events WHERE task=? AND status='NEEDS_CHANGES' ORDER BY version DESC LIMIT 1",t)
+
     packet = dict(project_baseline=context(p)['baseline'],base_revision=item['base'],contract=c,
-                  base=target.read_text() if target.exists() else '',previous=previous)
+                  base=target.read_text() if target.exists() else '')
     if item['attempt']>1:
         packet['original_blocker']=item['rework']['proof']
         packet['targeted_checks']=['原反例','正常对照','冻结合同内受影响路径']
         previous = dict(item,attempt=item['attempt']-1)
-        if source(previous).is_file():
-            packet['previous_source']=source(previous).read_text()
-        packet['verification']=rows("SELECT id,json_extract(details,'$.error') AS error FROM evidence WHERE task=? AND result='FAIL' ORDER BY at DESC LIMIT 1",t)
-        packet['failures']=rows('SELECT findings FROM reviews WHERE task=? ORDER BY at DESC LIMIT 1',t)
+        packet['base']=committed_source(previous).decode()
     language='离线自包含 HTML（内联 CSS 和 JavaScript，禁外部资源）' if c['verification_profile']==web.PROFILE else 'Python 3.9 标准库'
     result = invoke('builder',p,'交付完整 '+language+' 单文件源码，直接输出源码，勿使用 Markdown 或说明。遵守合同与预算，清晰可读，避免行尾空白。',packet,t,user_goal=packet['contract']['goal'])
     code = result['result'].strip()
@@ -129,6 +127,9 @@ def review(item, *, nonce=None):
     packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),
                 base_revision=item['base'],revision=item['head'],source=committed_source(item).decode(),
                 diff=git(location(item),'diff','--no-ext-diff','--no-textconv',item['base'],item['head']),principles=(ROOT/'brain/principles/CORE.md').read_text())
+    if item['status']==rework.FINAL and item['attempt']>1:
+        packet['target']=rework.window(None,item)['proof']
+        packet['verified']=one("SELECT id FROM evidence WHERE task=? AND attempt=? AND revision=? AND result='PASS' ORDER BY rowid DESC LIMIT 1",t,item['attempt'],item['head'])
     answer=rework.final_receipt(item,packet['source']) if item['status']==rework.FINAL else None
     if answer is None:
         answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t,user_goal=packet['contract']['goal'])
@@ -144,6 +145,9 @@ def review(item, *, nonce=None):
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
         supersede_handoff(db,current)
         rework.report(db,current,'review',data['result'])
+        suggestions=[f for f in data['findings'] if f['severity'] in ('P2','P3')]
+        if suggestions:
+            audit(db,'reviewer','delivery.backlog',p,t,dict(instance=answer['instance'],findings=suggestions))
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
         if current['status']==rework.FINAL:
             if data['result']=='PASS':
@@ -179,6 +183,9 @@ def verify(item,explore=False,*,delivery_guard=None,nonce=None):
     require(driver==(LOADED_WEB if ui else LOADED_DRIVER),'验证驱动已变更，请重启验证进程')
     execution_guard(item)
     blob=committed_source(item)
+    inputs=stages.condition_inputs(c,digest(blob),driver)
+    previous=rows('SELECT id,details FROM evidence WHERE task=? ORDER BY rowid DESC LIMIT 1',t)
+    prior=json.loads(previous[0]['details']).get('inputs',{}) if previous else {}
     with tempfile.TemporaryDirectory(prefix='factory-candidate-') as directory:
         frozen=Path(directory)/path.name
         frozen.write_bytes(blob)
@@ -188,6 +195,8 @@ def verify(item,explore=False,*,delivery_guard=None,nonce=None):
             result=web.verify_ui(frozen,c,dest.with_suffix('')) if ui else verify_code(frozen,c,explore)
         require(frozen.read_bytes()==blob,'验证输入变化')
     scope(item)
+    result.update(inputs=inputs,invalidated=stages.invalidated(prior,inputs),
+                  layer='targeted' if item['attempt']>1 and item['status']=='CODE_REVIEW' else 'stage')
     result.update(project_id=p,task_id=t,attempt_id=item['attempt'],revision=item['head'],environment=platform.platform()+' bwrap Python '+platform.python_version(),execution_time=time.time()-started,command_or_action='isolated CLI regression' if not explore else 'isolated CLI exploration',artifact_path=str(dest.relative_to(ROOT)),driver=driver,contract=digest(c),source=digest(blob),at=started)
     if ui:
         result.update(environment=platform.platform()+' bwrap Chromium '+result.get('chromium','unknown'),command_or_action='Playwright offline regression')
@@ -220,6 +229,7 @@ def gates(t,merged=None,db=None,*,rebuild=False):
     checks={str(i):'BLOCKED' for i in range(1,10)}
     report=dict(task=t,revision=item['head'],checks=checks,result='BLOCKED')
     try:
+        frozen=stages.locked(db,item)
         validate(c)
         checks['1']='PASS'
         path=scope(item,merged)
@@ -250,6 +260,9 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         require(data==json.loads(ev['details']) and digest(ROOT/ev['path'])==ev['digest'] and ev['driver']==(web.identity() if c['verification_profile']==web.PROFILE else identity()),'证据或驱动变化')
         require(data['project_id']==item['project'] and data['task_id']==t and data['attempt_id']==item['attempt'] and data['artifact_path']==ev['path'],'证据归属不符')
         require(data['contract']==digest(c) and data['source']==digest(committed_source(item)) and data['revision']==item['head'],'证据过期')
+        if frozen:
+            inputs=stages.condition_inputs(c,digest(committed_source(item)),ev['driver'])
+            require(not stages.invalidated(data.get('inputs',{}),inputs),'验收条件已变化')
         checks_needed=set(c['required_evidence'])
         if c['verification_profile']==web.PROFILE:
             web.check_media(data,c)

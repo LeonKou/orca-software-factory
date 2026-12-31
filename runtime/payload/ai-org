@@ -35,7 +35,7 @@ for group,usage in [
     ('project-register','PROJECT ABSOLUTE_PATH'),(' '.join(ANALYSIS),'PROJECT GOAL'),
     ('build fix refactor test integrate review verify regression explore prove gate handoff release reflect task pause cancel night-request','TASK'),
     ('rework-scope','TASK LIMIT UNIX_DEADLINE'),('rework-authorize','TASK LIMIT UNIX_DEADLINE SIGNATURE'),
-    ('merge-request','TASK'),('record-merge','TASK COMMIT'),
+    ('stage merge-request','TASK'),('record-merge','TASK COMMIT'),
     ('budget decisions','[PROJECT]'),('dispatch','[TASK]'),('resume','[TASK]'),('approve reject defer','DECISION [MINUTES] [CONDITIONS]'),
     ('rollback','TASK'),('autopilot night-shift','[--preview]'),('learn','TASK PROBLEM REMEDY EVENT_ID'),
     ('experiment','PROPOSAL'),('upgrade version-rollback','VERSION'),('enqueue','CONTRACT.json'),
@@ -159,6 +159,10 @@ def execute(cmd,args):
     if cmd=='enqueue': return enqueue(read(Path(first)))
     if cmd=='merge-request': return request_record(first)
     if cmd=='record-merge': return record_merge(*args)
+    if cmd=='stage':
+        from stages import describe
+        with transaction() as db:
+            return describe(db,first)
     if cmd=='task':
         item=task(first)
         events=rows('SELECT * FROM task_events WHERE task=? ORDER BY version',first)

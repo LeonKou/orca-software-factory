@@ -6,6 +6,7 @@ from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, 
 from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 import rework
+import stages
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
@@ -135,7 +136,8 @@ def enqueue(c):
             require(dep!=t and task(dep,db)['project']==p,'依赖无效或越界')
             db.execute('INSERT INTO task_dependencies VALUES(?,?)',(t,dep))
         transition(db,t,'DISCOVERY','scheduler','核实 Git 根和基线')
-        transition(db,t,'PLANNING','scheduler','冻结范围、验收及预算')
+        transition(db,t,'PLANNING','scheduler',stages.VERSION)
+        stages.freeze(db,task(t,db))
         op=protection(c)
         if op:
             did=request(db,p,t,op,t,digest([base,c]),c['goal'])
@@ -160,6 +162,7 @@ def execution_guard(item,db=None):
     require(all(current[k]==item[k] for k in ('project','contract','base','version')),'任务授权范围已改变')
     require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(current['project'],db)['status']=='ACTIVE','停止派发或项目暂停')
     require(approved(db,current),'授权已失效')
+    stages.locked(db,current)
     rework.guard(db,current)
     if current['status'] in ACTIVE:
         require(current['deadline'] and current['deadline']>time.time(),'执行时间预算已用尽')
@@ -230,6 +233,9 @@ def _claim(t,worker,night,cutoff,preflight=None):
         if preflight:
             preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
+        frozen=stages.locked(db,item)
+        if frozen:
+            require(frozen['delivery']==t, 'reworkUseMainTask '+frozen['delivery'])
         state=rework.reserve(db,item,nonce)
         require(time.time()<deadline,'reworkExpired')
         attempt=item['attempt']+1

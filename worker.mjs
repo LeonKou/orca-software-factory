@@ -6,7 +6,7 @@ import snapshots from './snapshot.mjs'
 
 const pluginDir = dirname(fileURLToPath(import.meta.url))
 const lifecycle = new Set(['install','installTools','challenge','collectCheck','backup','upgrade','rollback'])
-const tasks = new Set(['dispatch','review','verify','explore','gate','handoff','merge-request','record-merge','pause','resumeTask','cancel'])
+const tasks = new Set(['stage','dispatch','review','verify','explore','gate','handoff','merge-request','record-merge','pause','resumeTask','cancel'])
 const permitted = new Set([...lifecycle, ...tasks, 'ade','library','capability-report','workflow','advance','block','import','enqueue','stop','resume','recover','org-doctor','dashboard','bind','probe','collect','opencode','askBot','receiveBot','inspectTransfer','importTransfer','undoTransfer'])
 const children = new Set()
 let closing = false
