@@ -22,7 +22,8 @@ from zoneinfo import ZoneInfo
 KIT=Path(__file__).resolve().parent
 PAYLOAD=KIT/'payload'
 MARK='factory-portable-v1'
-AUTO_FROM={'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
+AUTO_FROM={'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e',
+             'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
              '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 os.umask(0o077)
 
@@ -217,6 +218,8 @@ def stage_skills(site,live,preview=False,prior_roles=None):
         manifest(target)
         need(not any(p.is_dir() and p.is_mount() for p in target.rglob('*')),'目标暂存目录包含独立挂载')
     applied=[]
+    factory_root=site/'live'
+    need(factory_root.resolve()==factory_root,'工厂根目录无效')
     with tempfile.TemporaryDirectory(dir=site) as tmp:
         tree=Path(tmp)/'target-bots'
         if target.exists():
@@ -226,6 +229,29 @@ def stage_skills(site,live,preview=False,prior_roles=None):
             source=live/'organization/skills'/spec['skill']/'SKILL.md'
             need(digest(source)==spec['sha256'],'站点技能摘要不符')
             path=tree/role/'skills'/spec['skill']/'SKILL.md'
+            entry=path.parent/'role_entry.py'
+            marker=path.parent/'factory-root'
+            launcher=live/'scripts/role_entry.py'
+            if launcher.exists():
+                path.parent.mkdir(parents=True,exist_ok=True)
+                if not entry.exists() or digest(entry)!=digest(launcher):
+                    need(not entry.exists(),'角色入口冲突 '+role)
+                    shutil.copyfile(launcher,entry)
+                    applied.append(role)
+                if marker.exists():
+                    need(marker.read_text()==str(factory_root)+'\n','工厂入口根目录冲突 '+role)
+                else:
+                    marker.write_text(str(factory_root)+'\n')
+                    if role not in applied:
+                        applied.append(role)
+            elif prior_roles and (entry.exists() or marker.exists()):
+                if entry.exists():
+                    need(digest(entry)==digest(PAYLOAD/'scripts/role_entry.py'),'角色入口冲突 '+role)
+                    entry.unlink()
+                if marker.exists():
+                    need(marker.read_text()==str(factory_root)+'\n','工厂入口根目录冲突 '+role)
+                    marker.unlink()
+                applied.append(role)
             if path.exists():
                 current=digest(path)
                 if current==spec['sha256']:
@@ -241,7 +267,8 @@ def stage_skills(site,live,preview=False,prior_roles=None):
             path.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(source,path)
             need(digest(path)==spec['sha256'],'技能复制失败')
-            applied.append(role)
+            if role not in applied:
+                applied.append(role)
         if applied and not preview:
             if target.exists():
                 exchange(target,tree)

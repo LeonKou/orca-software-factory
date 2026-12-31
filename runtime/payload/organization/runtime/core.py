@@ -196,8 +196,9 @@ def git_command(root,*args):
 
 
 def git(root,*args):
+    import bounded
     cmd,env=git_command(root,*args)
-    proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30)
+    proc=bounded.run(cmd,env=env,capture_output=True,text=True,timeout=30)
     require(proc.returncode==0,'Git '+args[0]+' 失败 '+SECRET.sub('[redacted]',proc.stderr[:240]))
     return proc.stdout.rstrip('\n')
 

@@ -9,8 +9,8 @@
 7. Keep the original Git repository independent. Export a patch, verification records and rollback baseline. Verify the accepted tree and merge parents. A squash merge requires the approved base and a verified linked PR.
 
 <!-- factory-practice -->
-ad7eca12c7678b22678519b43d5f5f31da17ac1e278518b700dc5a8a78e20ec1
-## ADE 协作规范 · 2026.12.31.9
+ab2b80d83bb6da315153cb125b9b9792b3068631f5ba131be873099fffc206cc
+## ADE 协作规范 · 2026.12.31.10
 
 正式项目由当前 ADE 管理。派工或恢复先核实主机、项目登记、远端身份、真实默认分支、现有工作树与任务占用。复用匹配项，同名异源暂停。项目根目录读取目标主机配置。按项目和版本或任务归档。
 
@@ -27,4 +27,6 @@ ad7eca12c7678b22678519b43d5f5f31da17ac1e278518b700dc5a8a78e20ec1
 共享检出的引用锁只保护引用。并发写入或结果未知时保全文件原始字节与暂存，记录实际位置，核对归属后重试。按已提交事实重建缓存。恢复交付须重新核对冻结候选、验收和授权。恢复状态跨入口延续，每次续写都保全新到文件，按摘要核实原件与备份。交接清单按冻结合同与最新证据生成，导出和登记共用同一校验。
 
 审批核对身份、范围、时效和证据，每次执行写入另查实际占用。交接前探测目标目录能力，环境阻塞时保全原件和已验收候选，恢复后复核证据并接续交接。耗时查询完成后，按同一授权范围再读实际检出和工件，核实时效再登记。交接异常先查已提交事实，保留已验收尝试。历史合并与当前主干分别取证，批准和登记均须核实当前默认分支、目标及祖先关系。按远端、宿主、实际检出与授权顺序核对写入条件。跨系统中断按持久意图与执行回执对账。
+
+计划外自动返工从主交付首次审查回报起共用十分钟、一次修复与定向自测。原生角色使用技能目录下 python3 -IB role_entry.py 加已绑定命令。只从主任务执行 ./ai-org dispatch 任务ID，子任务用 delivery_task 关联。复测原反例、正常对照和受影响路径。新发现单列，严重风险阻断交付。暂停、缺证、超时或已解决时停派并一次汇报。最终独审由 ./ai-org review 任务ID 在待最终独审时执行。主人以签名决定恢复及绝对限额。
 <!-- /factory-practice -->

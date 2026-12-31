@@ -154,7 +154,7 @@ def default_branch(root,repo):
 def pull_request(repo,number,branch,default,head):
     path='/pulls/'+str(number)
     pr=github(repo,path)
-    require(pr['head']['repo']['full_name'].lower()==repo==pr['base']['repo']['full_name'].lower() and
+    require(pr['number']==number and pr['head']['repo']['full_name'].lower()==repo==pr['base']['repo']['full_name'].lower() and
             pr['head']['ref']==branch and pr['base']['ref']==default and pr['head']['sha']==head,'staleReview')
     return pr
 
@@ -184,10 +184,12 @@ def reviews(repo,number,branch,default,head):
     votes={}
     for page in command('gh','api','--hostname','github.com','--paginate','--slurp','repos/'+repo+path+'/reviews?per_page=100'):
         for review in page:
-            if review['state'] in ('APPROVED','CHANGES_REQUESTED','DISMISSED'):
+            # A later vote by the same login cannot hide a request for changes.
+            require(review['state']!='CHANGES_REQUESTED','staleReview')
+            if review['state'] in ('APPROVED','DISMISSED'):
                 votes[review['user']['login']]=review
+    # Preserve optional peer evidence in existing handoff receipts.
     valid=[name for name,v in votes.items() if name!=pr['user']['login'] and v['state']=='APPROVED' and v['commit_id']==head]
-    require(valid and not any(v['state']=='CHANGES_REQUESTED' for v in votes.values()),'staleReview')
     runs=github(repo,'/commits/'+head+'/check-runs?per_page=100')
     statuses=github(repo,'/commits/'+head+'/status?per_page=100')
     require(runs['total_count']==len(runs['check_runs']) and statuses['total_count']==len(statuses['statuses']),'hostScope')

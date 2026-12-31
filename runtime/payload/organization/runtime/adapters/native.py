@@ -22,6 +22,9 @@ def submit(cfg,request):
     run_id=os.environ.get('FACTORY_ORCA_RUN','')
     require(re.fullmatch('run_[a-zA-Z0-9_-]+',run_id),'缺少当前获准运行 FACTORY_ORCA_RUN')
     require(request['role'] in ('builder','reviewer') and request['task'],'仅对已派工的 Builder 和 Reviewer 启用原生信道')
+    import rework
+    instance=request['request']
+    rework.check_instance(request)
     key=uid('job')
     request=dict(request,request=key)
     folder=job(key)
@@ -35,13 +38,20 @@ def submit(cfg,request):
               '回信必须以首行 '+key+' 开头，第二行起直接给出 goal 指定的完整结果。不要 Markdown 围栏、解释或额外封装。'
               '如果是 Builder，第二行起给出文件的完整源码；如果是 Reviewer，第二行起给出审查 JSON 对象。务必使用原线程 reply 完整传递结果。')
         body=note+'\n'+encode(request)
-        record=dict(run=run_id,request=request,state='SUBMITTING')
+        record=dict(run=run_id,request=request,state='SUBMITTING',instance=instance)
         save(folder/'request.json',record)
+        rework.check_instance(request,instance)
         receipt=bridge.run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new',
                             '--to','bot:'+request['bot'],'--subject',key,'--body-file','-','--json'],body,30)
         require(receipt.get('ok',True),'原生消息提交失败')
         save(folder/'request.json',dict(record,state='SENT'))
-        ready,_,_=select.select([fd],[],[],max(0,request['deadline']-time.time()))
+        while time.time()<request['deadline']:
+            rework.check_instance(request,instance)
+            ready,_,_=select.select([fd],[],[],min(.25,max(0,request['deadline']-time.time())))
+            if ready:
+                break
+        else:
+            ready=[]
         require(ready and os.read(fd,1)==b'1','原生回信超时，先核对原派工编号')
         reply=read(folder/'reply.json')
         return bridge.validate_native_reply(request,reply)
@@ -64,7 +74,10 @@ def accept(cfg,key,folder):
     require(req['request']==key and req['bot']==bridge.bindings(cfg)[req['role']],'原生派工身份错误')
     signal=folder/'ready'
     require(time.time()<req['deadline'] and signal.is_fifo() and signal.resolve()==signal,'原生派工已关闭')
+    import rework
+    rework.check_instance(req,saved['instance'])
     q,answer=bridge.find_reply(cfg,saved)
+    rework.check_instance(req,saved['instance'])
     require(q['run_id']==answer['run_id']==saved['run'] and q['id']!=answer['id'],'原生回执运行或消息标识不符')
     first,sep,result=answer['body'].partition('\n')
     require(first.strip()==key and sep and result.strip(),'回执首行或内容无效')

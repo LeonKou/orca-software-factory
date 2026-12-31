@@ -19,7 +19,7 @@ def control(action,t=None):
             item=task(t,db)
             state={'pause':'PAUSED','cancel':'CANCELLED','resume':'READY'}[action]
             if action=='resume':
-                require(item['status'] in ('PAUSED','AWAITING_APPROVAL','BLOCKED') and approved(db,item),'需先解决阻塞或审批')
+                require(item['status']=='AWAITING_APPROVAL' and approved(db,item),'reworkOwnerRequired')
                 require(not item['deadline'] or time.time()<item['deadline'],'已超预算，需重新规划')
             return transition(db,t,state,'operator',action)
         stopped=int(action=='stop')
@@ -87,6 +87,11 @@ def eligible(night=False,now=None):
             if not approved(db,item) or rows("SELECT 1 FROM task_dependencies d JOIN tasks t ON d.requires=t.id WHERE d.task=? AND t.status NOT IN ('READY_FOR_HANDOFF','DONE')",item['id'],db=db):
                 continue
             if night and (protection(c) or item['risk']!='low' or not approved(db,item,'night')):
+                continue
+            from rework import permit
+            try:
+                permit(db,item)
+            except Refused:
                 continue
             result.append(item['id'])
     return result

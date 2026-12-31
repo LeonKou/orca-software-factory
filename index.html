@@ -183,7 +183,7 @@ const dictionary = {
  MERGE_BLOCKED:['Post-merge recheck failed','合并后复核失败','マージ後の再確認に失敗','병합 후 재검사 실패'],
  HANDOFF_BLOCKED:['Handoff blocked','交接受阻','引き渡し保留','인계 차단됨'],
  handoffRetry:['Check the recorded error. Once the database and handoff directory are available, retry Prepare handoff. Run Verify first if evidence changed.','请查看失败原因，待数据库和交接目录可用后重试「准备交接」。验收证据变化时先选「重新验证」。','エラーを確認し、データベースと出力先が利用可能になったら引き渡しを再試行してください。証跡が変わった場合は再検証してください。','오류를 확인하고 데이터베이스와 인계 폴더를 사용할 수 있게 되면 인계를 다시 준비하세요. 증거가 변경된 경우 먼저 검증하세요.'],
- BACKLOG:['Backlog','待规划','未着手','대기'],DISCOVERY:['Discovery','调研','調査','조사'],PLANNING:['Planning','规划','計画','계획'],READY:['Ready','已就绪','準備完了','준비됨'],IN_PROGRESS:['Building','开发中','開発中','개발 중'],CODE_REVIEW:['Review','审查中','レビュー','검토 중'],VERIFYING:['Verifying','验证中','検証中','검증 중'],NEEDS_CHANGES:['Rework','需返工','修正依頼','재작업'],AWAITING_APPROVAL:['Pending approval','待审批','承認待ち','승인 대기'],READY_FOR_HANDOFF:['Ready for handoff','待交接','引き継ぎ待ち','인계 대기'],DONE:['Merged','已合并','マージ済み','병합 완료'],PAUSED:['Paused','已暂停','一時停止','일시 정지'],BLOCKED:['Blocked','已阻塞','ブロック中','차단됨'],FAILED:['Failed','失败','失敗','실패'],CANCELLED:['Cancelled','已取消','取消済み','취소됨']
+ BACKLOG:['Backlog','待规划','未着手','대기'],DISCOVERY:['Discovery','调研','調査','조사'],PLANNING:['Planning','规划','計画','계획'],READY:['Ready','已就绪','準備完了','준비됨'],IN_PROGRESS:['Building','开发中','開発中','개발 중'],AWAITING_FINAL:['Final review due','待最终独审','最終レビュー待ち','최종 검토 대기'],CODE_REVIEW:['Review','审查中','レビュー','검토 중'],VERIFYING:['Verifying','验证中','検証中','검증 중'],NEEDS_CHANGES:['Rework','需返工','修正依頼','재작업'],AWAITING_APPROVAL:['Pending approval','待审批','承認待ち','승인 대기'],READY_FOR_HANDOFF:['Ready for handoff','待交接','引き継ぎ待ち','인계 대기'],DONE:['Merged','已合并','マージ済み','병합 완료'],PAUSED:['Paused','已暂停','一時停止','일시 정지'],BLOCKED:['Blocked','已阻塞','ブロック中','차단됨'],FAILED:['Failed','失败','失敗','실패'],CANCELLED:['Cancelled','已取消','取消済み','취소됨']
 }
 </script>
 <script>
@@ -267,7 +267,7 @@ async function act(action,data={}) {
 }
 function lane(status) {
   if (['IN_PROGRESS','NEEDS_CHANGES'].includes(status)) return 1
-  if (['CODE_REVIEW','VERIFYING','MERGE_BLOCKED','HANDOFF_BLOCKED'].includes(status)) return 2
+  if (['AWAITING_FINAL','CODE_REVIEW','VERIFYING','MERGE_BLOCKED','HANDOFF_BLOCKED'].includes(status)) return 2
   if (['AWAITING_APPROVAL','READY_FOR_HANDOFF'].includes(status)) return 3
   if (status==='DONE') return 4
   return 0
@@ -852,11 +852,12 @@ async function detailsPanel(task){
     const run=field(actions,'runId')
     const options=['gate']
     if(['READY','NEEDS_CHANGES'].includes(data.status))options.push('dispatch')
-    if(['PAUSED','BLOCKED','AWAITING_APPROVAL'].includes(data.status))options.push('resumeTask')
+    if(data.status==='AWAITING_APPROVAL')options.push('resumeTask')
     if(data.status==='HANDOFF_BLOCKED'){
       actions.append(element('p',translate('handoffRetry'),'warn'))
       options.push('handoff','verify','cancel')
     }else if(!['DONE','CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED'].includes(data.status))options.push('pause','cancel')
+    if(data.status==='AWAITING_FINAL')options.push('review')
     if(data.status==='MERGE_BLOCKED')options.push('review','verify','explore','handoff')
     if(data.status==='READY_FOR_HANDOFF')options.push('review','verify','explore','handoff','merge-request')
     row(actions,...options.map(key=>button(key,()=>act(key,{task,run:run.value.trim()}))))
