@@ -84,7 +84,17 @@ def invoke(folder, config, req, bots, skills):
     value=''.join(e['part']['text'] for e in events if e['type']=='text')
     require(0<len(value.strip())<=100000)
     reply={k:req[k] for k in ('protocol','request','project','task','role','bot','skill_sha256')}
-    reply.update(thread=ids.pop(),status='OK',tools=[],result=value)
+    steps=[event['part'] for event in events if event['type']=='step_finish']
+    usage={}
+    for name, field in [('input_tokens','input'),('output_tokens','output'),('cached_input_tokens','cache')]:
+        values=[(part.get('tokens') or {}).get(field) for part in steps]
+        if field=='cache':
+            values=[v.get('read') if isinstance(v,dict) else None for v in values]
+        if all(type(v) is int and v>=0 for v in values):
+            usage[name]=sum(values)
+    # CLI list-cost estimates are not provider invoices. Preserve the selected model separately.
+    reply.update(thread=ids.pop(),status='OK',tools=[],result=value,usage=usage,
+                 requested_model=config['model'],steps=len(steps))
     with tempfile.NamedTemporaryFile(dir=path,mode='w',delete=False) as tmp:
         json.dump({'hash':signature,'reply':reply},tmp)
     Path(tmp.name).replace(path/'receipt.json')

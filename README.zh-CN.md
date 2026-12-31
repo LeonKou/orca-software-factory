@@ -106,6 +106,14 @@ realpath "$repo"
 
 点击 **冻结并入队**，打开 `TALLY-001`，选择 **派工与独立审查**。使用原生派工时，先填写已授权的 Orca 运行编号。开发和审查分别回复后，各点击一次 **收取回执**。
 
+### 研发入口、阶段和用量
+
+所有研发（包括一行修复）都由 AI 研发总负责人接单。主人在面板入队时，原入口为 `owner`、关联号为任务 ID。个人秘书使用 `./ai-org intake`，从标准输入传 JSON。插件同一入口为 `factory.action` 的 `action=intake`，输入放入 `contract`。用 `kind=development` 或 `mixed`、`origin=assistant`、唯一 `reference` 和仅含研发部分的 `development` 合同接单。混合事务的其他部分由个人秘书办理。用同一来源、关联号和 `kind=result` 取回总负责人汇总的状态、原工件引用、成本和阻断。按 `reply.message_id` 去重。消息存入站点 SQLite，宿主负责把结果呈现到原会话。直接查询进度只需 `{"kind":"progress","task":"FIX"}`。接单和查询均不唤醒模型。
+
+`./ai-org stage FIX` 显示冻结计划、主交付、下一步、证据、调用明细和待办。原生角色可从技能目录运行 `python3 -IB role_entry.py stage FIX`。总负责人用 `dispatch FIX` 启动任务。原反例返工及定向自测共一次，待最终独审时用 `review FIX`。重复派发已交接版本时复核并复用工件。手动复核按阶段去重。相同项目的规范化验收条件共用主交付，显式子单填写 `delivery_task`。已登记合并或主人批准撤回后，可在新基线上另行冻结。升级前任务保留原保护。新任务在核验实际预约与结算后沿用合同期限，缺少替代控制时回退 600 秒。可通过 `budget.rework_seconds` 收紧。
+
+合同可用 `stage_calls` 下调 build、review、repair、final、legacy（各 1）和 recheck（3）上限。0 停派。组织和项目日额度达 70% 预警、85% 限收尾、100% 停派。同因连续两次无进展即停。耗时测试等待不计次数。原有签名恢复入口为 `rework-scope` 和 `rework-authorize`。指挥台报告按项目、主交付和阶段显示派工与回执覆盖。输入、输出、缓存为提供方原始口径，仅有可核账单时展示费用。未知费用时使用派工次数、并发、时间限额。插件调用覆盖任务内 Codex、ADE 和 Orca 原生消息。插件外原生 worker-start、独立聊天及第三方直接调用需宿主接入。模型内部步骤与工厂派工按不同口径计数。
+
 ### 4. 核对补丁和验收结果
 
 在任务详情里查看审查意见和验收结果。遇到返工，先核对退回原因，再重新派工。点击 **检查门禁**，待任务进入交接状态，保存 **change.patch** 和 **notes.json**。将下面的路径换成实际保存位置，即可在原仓库检查补丁能否应用。
@@ -142,6 +150,10 @@ git -C "$repo" apply --check /path/to/TALLY-001-change.patch
 
 <details>
 <summary><strong>项目工作树、交接恢复与参考技能</strong></summary>
+
+合同 `required_checks` 列出必须成功的检查名。单账号将 `stage` 返回的 `review_comment` 作为独立一行，由 PR 作者在对应 PR 评论留档。系统另核验独审实例、原文、候选和工件。现场独审仅做只读预检，安装和部署留给授权交付环节。已登记的托管合并由 `./ai-org deploy-request TASK TARGET` 申请目标专属批准，外部部署程序在写入前调用 `./ai-org deploy-check TASK TARGET`，核对退出码、PASS、commit、target、expires，任一缺失均停止。该命令只执行预检。
+
+本仓库的只读 PR 作业名为 `factory-delivery`。管理员可在 GitHub 默认分支规则集要求 PR、严格最新基线和该检查，选择 GitHub Actions 作为来源，并保留已有必需检查、评审和更严格规则。用 `gh api repos/OWNER/REPO/rules/branches/BRANCH` 及 `gh api repos/OWNER/REPO/branches/BRANCH/protection` 核实生效范围、来源与旁路权限。用故意失败的测试 PR 核验合并被拦截。工作流仅运行包和调度检查，授权由主人另行确认。
 
 在 **导入项目 → 项目工作树** 核对本机登记、真实默认分支和任务，创建或关联受管树。通过本地交付门禁后快进至候选，自行推送并通过对比链接开 PR。核验独审、CI 与主人审批后由主人在 GitHub 完成合并。同步时核对双亲或压缩合并及文件树，再审批登记，解除依赖后归档。清理须先预览，仅移除工厂创建的空闲工作树，保留本地分支，远端删支另行申请。外部业务仓库和工作树由用户管理，卸载前按需导出审计与归档记录。
 

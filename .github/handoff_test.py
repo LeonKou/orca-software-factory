@@ -279,6 +279,12 @@ def exercise(root, strategy):
     proof = review_proof([])
     assert proof['reviewers'] == proof['reviewIds'] == []
     assert proof['checks'] == [12] and proof['statuses'] == [13]
+    comment=lifecycle.review_comment(task(task_id))
+    with patch.object(host,'github',side_effect=github_checks), patch.object(host,'command',return_value=[[]]):
+        refused(lambda: host.reviews('test/repo',7,branch,'trunk',head,['required']), 'checksMissing')
+        refused(lambda: host.reviews('test/repo',7,branch,'trunk',head,comment=comment), 'reviewCommentMissing')
+    with patch.object(host,'github',side_effect=github_checks), patch.object(host,'command',side_effect=[[],[[dict(user=pr['user'],body=comment)]]]):
+        assert host.reviews('test/repo',7,branch,'trunk',head,comment=comment)==proof
     peer = dict(state='APPROVED', user=dict(login='peer'), commit_id=head, id=11)
     assert review_proof([dict(peer, user=pr['user'])]) == proof
     assert review_proof([dict(peer, commit_id=base)]) == proof
@@ -587,6 +593,10 @@ def exercise(root, strategy):
     with transaction() as db:
         for change in (
             "DELETE FROM reviews WHERE task=?",
+            "UPDATE agent_instances SET thread='' WHERE role='builder' AND task=?",
+            "UPDATE agent_instances SET project='other' WHERE role='reviewer' AND task=?",
+            "UPDATE artifacts SET kind='other' WHERE kind='builder' AND task=?",
+            "UPDATE reviews SET findings='[{}]' WHERE task=?",
             "UPDATE reviews SET revision='stale' WHERE task=?",
             "UPDATE reviews SET attempt=attempt+1 WHERE task=?",
             """UPDATE agent_instances SET thread=(SELECT thread FROM agent_instances
@@ -691,6 +701,14 @@ def exercise(root, strategy):
     assert git(source, 'branch', '--show-current') == 'external'
     git(source, 'switch', 'trunk')
     assert record_merge(task_id, commit)['status'] == 'DONE'
+    refused(lambda: closure.deployment(task_id,'prod'), 'deploymentApprovalRequired')
+    grant=closure.deployment(task_id,'prod',request_grant=True)
+    approve(grant)
+    assert closure.deployment(task_id,'prod')['commit']==commit
+    refused(lambda: closure.deployment(task_id,'other'), 'deploymentApprovalRequired')
+    with transaction() as db:
+        db.execute('UPDATE decisions SET expires=0 WHERE id=?',(grant['decision'],))
+    refused(lambda: closure.deployment(task_id,'prod'), 'deploymentApprovalRequired')
     # Simulate a stale legacy pending row that predates transactional expiry.
     with transaction() as db:
         db.execute("UPDATE decisions SET status='PENDING' WHERE id=?", (obsolete,))

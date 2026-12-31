@@ -6,6 +6,9 @@ from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, 
 from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 import rework
+import stages
+import meter
+import intake
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
@@ -14,7 +17,7 @@ EDGES={
     'VERIFYING':['READY_FOR_HANDOFF','HANDOFF_BLOCKED','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'HANDOFF_BLOCKED':['READY_FOR_HANDOFF','CANCELLED'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
-    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['AWAITING_FINAL','READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
 ACTIVE=('IN_PROGRESS','CODE_REVIEW','VERIFYING')
 
@@ -46,7 +49,13 @@ def transition(db,t,new,actor,reason,evidence=None):
         from orchestrator.closure import merge_proof
         evidence=merge_proof(db,item,evidence)
     release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
-    require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
+    legacy_review=old=='HANDOFF_BLOCKED' and new==rework.FINAL and actor=='reviewer'
+    if legacy_review:
+        from orchestrator.pipeline import gates
+        check_dependencies(t,db)
+        require(gates(t,db=db).get('legacyReview'),'reworkReviewNotPlanned')
+        require(item['deadline'] and item['deadline']>time.time(),'执行时间预算已用尽')
+    require(new in EDGES[old] or exceptional or closure or release or legacy_review,f'禁止跳转 {old} → {new}')
     if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED','HANDOFF_BLOCKED'):
         supersede_handoff(db,item)
     now=time.time()
@@ -54,14 +63,24 @@ def transition(db,t,new,actor,reason,evidence=None):
     item=task(t,db)
     db.execute('INSERT INTO task_events(task,actor,previous,status,reason,at,revision,attempt,evidence,version) VALUES(?,?,?,?,?,?,?,?,?,?)',(t,actor,old,new,reason,now,item['head'] or item['base'],item['attempt'],encode(evidence),item['version']))
     kind,to={'IN_PROGRESS':('TASK_ASSIGN','builder'),'CODE_REVIEW':('TASK_PROGRESS','commander') if item['attempt']>1 else ('REVIEW_REQUEST','reviewer'),'VERIFYING':('VERIFY_REQUEST','verifier'),'NEEDS_CHANGES':('CHANGE_REQUEST','builder'),'BLOCKED':('TASK_BLOCKED','commander'),'READY_FOR_HANDOFF':('TASK_COMPLETE','release'),'AWAITING_APPROVAL':('DECISION_REQUEST','secretary')}.get(new,('TASK_PROGRESS','commander'))
-    message(db,item,kind,actor,to,dict(status=new,reason=reason,evidence=evidence))
+    sender='commander' if kind in ('TASK_ASSIGN','REVIEW_REQUEST','VERIFY_REQUEST','CHANGE_REQUEST') else actor
+    if new=='CODE_REVIEW':
+        plan=stages.locked(db,item)
+        if plan and 'architecture' in plan['stages']:
+            kind,sender,to='REVIEW_REQUEST','commander','architect'
+            evidence=dict(revision=item['head'],contract=plan['contract'])
+    if new=='AWAITING_FINAL':
+        kind,sender,to='REVIEW_REQUEST','commander','reviewer'
+    if new!='BLOCKED' or not rows("SELECT 1 FROM messages WHERE task=? AND id LIKE 'accept-%'",t,db=db):
+        message(db,item,kind,sender,to,dict(status=new,reason=reason,evidence=evidence))
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
         db.execute('UPDATE tasks SET owner=NULL WHERE id=?',(t,))
-        if old=='HANDOFF_BLOCKED':
+        if old=='HANDOFF_BLOCKED' and not legacy_review:
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND n=?',(now,new,t,item['attempt']))
         else:
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
+    intake.publish(db,item,actor)
     audit(db,actor,'transition',item['project'],t,dict(previous=old,status=new,reason=reason))
     return task(t,db)
 
@@ -99,26 +118,32 @@ def validate(c):
     return c
 
 
-def enqueue(c):
+def enqueue(c, *, origin='owner', reference=None, require_main=False):
     validate(c)
     p=c['project_id']
     t=c.get('id') or uid('T')
     require(re.fullmatch('[A-Za-z][A-Za-z0-9_-]{2,63}',t),'无效任务编号')
+    reference=reference or t
     with transaction() as db:
         info=project(p,db)
         prior=rows('SELECT * FROM tasks WHERE id=?',t,db=db)
         if prior:
             require(json.loads(prior[0]['contract'])==c,'任务编号已绑定其他合同')
+            accepted=rows("SELECT id FROM messages WHERE task=? AND id LIKE 'accept-%'",t,db=db)
+            if require_main:
+                require(accepted,'invalidOrigin')
+            if accepted:
+                require(accepted[0]['id']=='accept-'+digest([origin,reference]),'invalidOrigin')
             return prior[0]
         root=Path(info['root'])
         require(git(root,'rev-parse','--show-toplevel')==str(root),'执行需已注册的 Git 根')
         base=git(root,'rev-parse','HEAD')
         if root==ROOT/'examples'/p:
-            origin=git(root,'config','--local','--default','','--get','factory.source')
-            if origin:
+            source=git(root,'config','--local','--default','','--get','factory.source')
+            if source:
                 branch=git(root,'branch','--show-current')
-                require(not refresh_intent(p,db) and Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
-                        and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
+                require(not refresh_intent(p,db) and Path(source).resolve()==Path(source) and git(source,'branch','--show-current')==branch
+                        and git(source,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
         db.execute("INSERT INTO tasks(id,project,contract,status,priority,risk,base,created,updated) VALUES(?,?,?,'BACKLOG',?,?,?,?,?)",(t,p,encode(c),c['priority'],c['risk'],base,now,now))
@@ -129,7 +154,11 @@ def enqueue(c):
             require(dep!=t and task(dep,db)['project']==p,'依赖无效或越界')
             db.execute('INSERT INTO task_dependencies VALUES(?,?)',(t,dep))
         transition(db,t,'DISCOVERY','scheduler','核实 Git 根和基线')
-        transition(db,t,'PLANNING','scheduler','冻结范围、验收及预算')
+        transition(db,t,'PLANNING','scheduler',stages.VERSION)
+        stages.freeze(db,task(t,db))
+        if require_main:
+            require(rework.root_task(db,task(t,db))['id']==t,'reworkUseMainTask')
+        intake.accept(db,task(t,db),origin,reference)
         op=protection(c)
         if op:
             did=request(db,p,t,op,t,digest([base,c]),c['goal'])
@@ -154,6 +183,7 @@ def execution_guard(item,db=None):
     require(all(current[k]==item[k] for k in ('project','contract','base','version')),'任务授权范围已改变')
     require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(current['project'],db)['status']=='ACTIVE','停止派发或项目暂停')
     require(approved(db,current),'授权已失效')
+    stages.locked(db,current)
     rework.guard(db,current)
     if current['status'] in ACTIVE:
         require(current['deadline'] and current['deadline']>time.time(),'执行时间预算已用尽')
@@ -212,6 +242,10 @@ def _claim(t,worker,night,cutoff,preflight=None):
         require(not any(x['worker']==worker for x in locks),'执行者忙碌')
         now=time.time()
         deadline=item['deadline'] or now+c['budget']['max_minutes']*60
+        grants=rework.records(db,item,'rework.owner')
+        if grants and not item['attempt']:
+            deadline=min(deadline,grants[-1]['deadline'])
+            require(time.time()<deadline,'reworkExpired')
         if deadline<=now:
             return transition(db,t,'PAUSED','scheduler','BUDGET_EXCEEDED 时间到')
         if item['attempt']>=c['budget']['max_attempts']:
@@ -221,6 +255,7 @@ def _claim(t,worker,night,cutoff,preflight=None):
             preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
         state=rework.reserve(db,item,nonce)
+        require(time.time()<deadline,'reworkExpired')
         attempt=item['attempt']+1
         workspace=str(meta(p)/'workspaces'/f'{t}-{attempt}')
         db.execute('INSERT INTO task_locks VALUES(?,?,?,?,?,?,?)',(t,p,worker,nonce,now,min(deadline,now+60),encode(c['allowed_paths'])))
@@ -277,6 +312,9 @@ def recover():
             else:
                 state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
             result.append([t,state['status'],info])
-        db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE state='RUNNING' AND heartbeat<?",(now,now-config('budgets.yaml')['agent']['max_seconds']-60))
+        stale=now-config('budgets.yaml')['agent']['max_seconds']-60
+        for row in rows("SELECT * FROM agent_instances WHERE state='RUNNING' AND heartbeat<?",stale,db=db):
+            meter.settle(db,row['project'],row['task'],row['id'],'INTERRUPTED')
+            db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE id=?",(now,row['id']))
         audit(db,'scheduler','recover',details=result)
         return result

@@ -15,10 +15,13 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02'
-INDEX = 'c623c360d65345b3ea291ff4068b668705e1fa0444176cfc8b4402b964d5a6c6'
-DEPLOY = '7ea6e23ff5e163aee45a1c0afbd71fc985263a2c04c35f52b7df03963363b227'
-PUBLIC_PREVIOUS = {'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e',
+MANIFEST = 'b17c9cc16ded5c036b297b0280065734c471795e0543f4e9480e9f501a5cfb05'
+INDEX = 'f7ba57ab4276fbad63b6a1cf3db08dfd5eeff48fbb6447b02180c97f57c688d3'
+DEPLOY = '5c14535d4998d8f5886f4450f4d7d0513cfec68849546b33e939d66ef14a2ed1'
+PUBLIC_PREVIOUS = {'d3f9cbef94d955c5a591c6a449a560a1517fd81d2f471a152be7c81b09037673',
+             'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
+             '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
+             'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e',
              'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
              '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}
 PREVIOUS = PUBLIC_PREVIOUS | {'ead2d63d5bbc0d2d8718c44b73ea14e980fbf90f41ce387962b47d4eed38efd4',
@@ -229,6 +232,27 @@ def board(root, cursor):
         decisions = query(db,"SELECT id,project,task,level,operation,status FROM decisions WHERE status IN ('PENDING','DEFERRED')")
         leases = db.execute('SELECT count(*) FROM task_locks').fetchone()[0]
         quality = query(db,"SELECT count(*) total,coalesce(sum(result='PASS'),0) passed FROM evidence")[0]
+        quality.update(query(db,"""SELECT count(*) attempts,coalesce(sum(n>1),0) repairs,
+            round(avg(ended-started),1) seconds FROM task_attempts""")[0])
+        quality['blocked']=sum(t['status'] in ('BLOCKED','PAUSED','MERGE_BLOCKED','HANDOFF_BLOCKED','FAILED') for t in tasks)
+        quality['reused']=db.execute("SELECT count(*) FROM audit_logs WHERE action='delivery.reuse'").fetchone()[0]
+        quality['usage']=query(db,"""SELECT r.project,r.task,json_extract(r.details,'$.stage') stage,
+            count(*) dispatches,count(s.id) receipts,
+            count(json_extract(s.details,'$.input_tokens')) inputs,
+            count(json_extract(s.details,'$.output_tokens')) outputs,
+            count(json_extract(s.details,'$.cached_input_tokens')) caches,
+            count(json_extract(s.details,'$.cost_usd_micros')) billed,
+            sum(json_extract(s.details,'$.input_tokens')) inputTokens,
+            sum(json_extract(s.details,'$.output_tokens')) outputTokens,
+            sum(json_extract(s.details,'$.cached_input_tokens')) cachedTokens,
+            sum(json_extract(s.details,'$.cost_usd_micros')) costMicros
+            FROM audit_logs r JOIN audit_logs d ON d.action='call.sent' AND d.project=r.project
+              AND d.task IS r.task AND json_extract(d.details,'$.instance')=json_extract(r.details,'$.instance')
+            LEFT JOIN audit_logs s ON s.action='call.settle' AND s.project=r.project AND s.task IS r.task
+              AND json_extract(s.details,'$.instance')=json_extract(r.details,'$.instance')
+            WHERE r.action='call.reserve' GROUP BY r.project,r.task,stage ORDER BY max(r.id) DESC""")
+        quality['unmetered']=db.execute("""SELECT count(*) FROM agent_instances i WHERE NOT EXISTS
+            (SELECT 1 FROM audit_logs a WHERE a.action='call.reserve' AND json_extract(a.details,'$.instance')=i.id)""").fetchone()[0]
     backend = root/'data/platform.json'
     mode = document(backend).get('platform') if backend.exists() else None
     check(mode in (None,'orca','ade'),'binding')
@@ -357,7 +381,9 @@ def verify_binding(root):
     cfg=document(root/'data/platform.json')
     if cfg['platform']=='ade':
         adapter=plain(root/'data/opencode/bridge.py')
-        check(cfg['cli']==str(adapter) and sha(adapter)==sha(Path(__file__).with_name('opencode_adapter.py')),'integrity')
+        compatible={sha(Path(__file__).with_name('opencode_adapter.py')),
+                    '75fb987807c1d1a09175d24a137c146020707a099a7190ab9694fbbd862c2691'}
+        check(cfg['cli']==str(adapter) and sha(adapter) in compatible,'integrity')
         binary=check(shutil.which('opencode'),'cliMissing')
         check(document(adapter.parent/'provider.json')['binary']==str(Path(binary).resolve()),'integrity')
     else:
@@ -372,6 +398,8 @@ def operate(root):
         if (root/'data/platform.json').exists():
             verify_binding(root)
         return cli(root,action)
+    if action=='intake':
+        return run(root/'ai-org','intake',stdin=json.dumps(REQUEST['contract']),cwd=root)
     if action in ('ade','library'):
         return run(root/'ai-org',action,REQUEST['name'],stdin=json.dumps(REQUEST['contract']),cwd=root,timeout=480)
     if action=='botSkill':
@@ -449,7 +477,7 @@ def operate(root):
         return cli(root,action)
     if action=='resumeTask':
         return cli(root,'resume',task)
-    if action in ('dispatch','review','verify','explore','gate','handoff','merge-request','pause','cancel'):
+    if action in ('stage','dispatch','review','verify','explore','gate','handoff','merge-request','pause','cancel'):
         if action in ('dispatch','review') and cfg.get('executor')=='native':
             run_id=REQUEST.get('run','')
             check(re.fullmatch('run_[a-zA-Z0-9_-]+',run_id),'runId')
@@ -505,7 +533,8 @@ def main():
         return board(root,REQUEST.get('cursor',{}))
     if ACTION=='details':
         return details(root,REQUEST['task'])
-    if ACTION not in ('collect','stop'):
+    inspection=ACTION in ('stage','gate') or (ACTION=='intake' and REQUEST['contract']['kind'] in ('progress','result'))
+    if not inspection and ACTION not in ('collect','stop'):
         lock=plain(BASE/'operation.lock').open('a')
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -547,7 +576,8 @@ def main():
     try:
         return operate(root)
     finally:
-        if ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
+        readonly=ACTION in ('stage','gate','intake') or (ACTION=='ade' and REQUEST.get('name')=='review')
+        if not readonly and ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
             cli(root,'dashboard')
 
 
