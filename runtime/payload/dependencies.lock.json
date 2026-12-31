@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "2.3.0",
+  "release": "2.4.0",
   "sha256": {
     "bombadil/0.9.0/bombadil": "8c5d4a2963a2856931f3251630c5627b8b5e84cd1c5f02f0198f6db23c00b7a4",
     "browsers/chromium_headless_shell-1259/chrome-headless-shell-linux64/ABOUT": "34d078ce3003087a8374e7c6156fda374769b8047d6ddaf419d66414aa48edfb",

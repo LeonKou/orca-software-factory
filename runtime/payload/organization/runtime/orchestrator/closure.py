@@ -11,7 +11,7 @@ from orchestrator.pipeline import gates
 LANES = {
     '待规划': ('BACKLOG','DISCOVERY','PLANNING','READY'),
     '开发中': ('IN_PROGRESS','NEEDS_CHANGES'),
-    '验证中': ('CODE_REVIEW','VERIFYING','HANDOFF_BLOCKED','MERGE_BLOCKED'),
+    '验证中': ('AWAITING_FINAL','CODE_REVIEW','VERIFYING','HANDOFF_BLOCKED','MERGE_BLOCKED'),
     '等待审批': ('READY_FOR_HANDOFF','AWAITING_APPROVAL'),
     '已合并': ('DONE',),
 }
@@ -24,7 +24,8 @@ def phase(status):
 def binding(item,report,db,state):
     """Build the registration scope from local facts only, after host queries."""
     t=item['id']
-    require(item['status']=='READY_FOR_HANDOFF' and report['result']=='PASS','需先通过交接门禁')
+    require(item['status']=='READY_FOR_HANDOFF' and report['result']=='PASS' and
+            report['task']==t and report['revision']==item['head'],'需通过当前候选的内部审查与交接门禁')
     repo=project(item['project'],db)['root']
     ref=git(repo,'symbolic-ref','HEAD')
     require(ref.startswith('refs/heads/') and not ref.startswith('refs/heads/ai/'),'目标须为独立基线分支')
@@ -83,8 +84,8 @@ def registration(item,db,commit=None):
                 git(repo,'rev-parse','HEAD')==state['merged']['commit'],'upstreamChanged')
         proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
         verify_upstream(state,state['synced'])
-        require(proof['merge']==head and proof['base']==state['checks']['base'] and
-                proof['reviewers'] and not checks_changed(state,proof),'staleReview')
+        require(proof['merge']==head,'mergeMissing')
+        require(proof['base']==state['checks']['base'] and not checks_changed(state,proof),'staleReview')
         # The upstream observation can itself outlive a workspace claim.
         final_targets(state,writing=bool(commit))
         root=Path(state['path'])
