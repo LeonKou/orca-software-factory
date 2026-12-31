@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e'
-INDEX = '35a262cb4d2ff9a1c993cf556d196b5e93bfe70ca5cdecb5de87226baa4caccd'
+MANIFEST = '49d9ffd83468de389c9fb75db025afb70be2dfba2fb9557ec6e9144ec65082fc'
+INDEX = 'c16e5cbe4acd712951c76ebc1b2ccca32d45645772aee7bbe506c2a34bbb7ab1'
 DEPLOY = 'f7638e4700af7dbba6cf161fcc79029a2ae7e229d335b2eb383568c5b16617bf'
 PUBLIC_PREVIOUS = {'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
              '77b8bf602e2bec7c596bd4e1a0356c63c85f8a6d8e066fca00ad5b7d73401517'}

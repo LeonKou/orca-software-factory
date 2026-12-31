@@ -139,7 +139,7 @@
   "reviewer": {
     "version": "2026.12.31.1",
     "skill": "factory-reviewer",
-    "sha256": "e4a82e2cb56d887c78ca03fe1205c8981761f78b78e5fc7d81ca68c6feaa7508",
+    "sha256": "d6d1a034f3badcf08a4ff92f6a13640158982a7621346b9b0fcf5a7e2a70aea4",
     "probe": "review",
     "tools": [
       "review",
@@ -149,7 +149,8 @@
       "75e48e9d62fc2f233100dfd66f540f88e16ca9622a2977628db9c961925dd07d",
       "908b7342fb8371123f3ae5a01c3f3479e267253c924df5ea4971e61daa349f03",
       "94736f823195bc722737a2db10ace86151d719a3f4d0c4a1982ed4eb4d2ee459",
-      "d53597bf741c093e61ef64701364bb1f04eff91ccdac1c1815b766f25d9c31dd"
+      "d53597bf741c093e61ef64701364bb1f04eff91ccdac1c1815b766f25d9c31dd",
+      "e4a82e2cb56d887c78ca03fe1205c8981761f78b78e5fc7d81ca68c6feaa7508"
     ]
   },
   "verifier": {
@@ -177,7 +178,7 @@
   "release": {
     "version": "2026.12.31.1",
     "skill": "factory-release",
-    "sha256": "13bf2fa1445001e4029db7ab21c5c04fb504111211791f80e4331087639c8a33",
+    "sha256": "b23485b6df9c701a7519ca6a78ce46a1b9909b974fcc3bf56a95739cedbbe42f",
     "probe": "gate",
     "tools": [
       "gate",
@@ -186,6 +187,7 @@
       "rollback"
     ],
     "previous": [
+      "13bf2fa1445001e4029db7ab21c5c04fb504111211791f80e4331087639c8a33",
       "300ceb2ec682a5e587c1063f3ff6a36751979ca622ecda7d594f20d4ae4144ed",
       "9489f9609817f6a9410862da394510d0e449ee890f0d0b066c52fd95b03dd698",
       "9a3c556bb7ce9ffa8f587d5df4e58be30c8d10f159fd9fc74d4c5183ef619b7a",

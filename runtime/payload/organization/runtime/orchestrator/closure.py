@@ -63,7 +63,11 @@ def verify_checkout(state,repo):
     require(git(repo,'symbolic-ref','HEAD')==ref and git(repo,'rev-parse',ref)==state['merged']['commit'],'upstreamChanged')
 
 
-def git_proof(repo,item,commit):
+def git_proof(repo,item,commit,*,report=None):
+    if report is None:
+        report=gates(item['id'],merged=commit)
+    require(report['result']=='PASS' and report['task']==item['id'] and report['revision']==item['head'],
+            '需通过当前候选的内部审查门禁')
     require(git(repo,'rev-parse','HEAD')==commit,'目标分支未指向合并提交')
     parents=git(repo,'show','-s','--format=%P',commit).split()
     path=meta(item['project'])/'tasks'/(item['id']+'.ade.json')
@@ -75,10 +79,9 @@ def git_proof(repo,item,commit):
                 state['base']==item['base'] and state['checks']['head']==item['head'],'mergeMissing')
         from adapters.orca_projects import reviews
         proof=reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
-        require(proof['merge']==commit and proof['reviewers'] and proof['pr']==state['pr'] and
-                proof['head']==item['head'],'mergeMissing')
+        require(proof['merge']==commit and proof['pr']==state['pr'] and proof['head']==item['head'],'mergeMissing')
         verify_checkout(state,repo)
-        require(all(proof[k]==state['checks'][k] for k in ('reviewers','reviewIds','checks','statuses')),'staleReview')
+        require(all(proof[k]==state['checks'][k] for k in ('base','reviewers','reviewIds','checks','statuses')),'staleReview')
     else:
         require(parents==[item['base'],item['head']],'双亲须为已审批基线与候选')
     tree=git(repo,'rev-parse',commit+'^{tree}')
@@ -89,9 +92,9 @@ def git_proof(repo,item,commit):
 def current_binding(item,db):
     repo=project(item['project'],db)['root']
     head=git(repo,'rev-parse','HEAD')
-    if head!=item['base']:
-        git_proof(repo,item,head)
     report=gates(item['id'],merged=head,db=db)
+    if head!=item['base']:
+        git_proof(repo,item,head,report=report)
     return binding(item,report,db)
 
 
@@ -126,6 +129,6 @@ def merge_proof(db,item,commit):
     repo,target,summary=binding(item,report,db)
     require(authorized(db,item['project'],t,'policy',target,summary),'需匹配的主人限时批准')
     decision=one("SELECT id,resolved,expires FROM decisions WHERE project=? AND task=? AND operation='policy' AND target=? AND digest=? AND status='APPROVED' AND approved_by='Human Owner' AND conditions='' ORDER BY expires DESC LIMIT 1",item['project'],t,target,summary,db=db)
-    parents,tree=git_proof(repo,item,commit)
+    parents,tree=git_proof(repo,item,commit,report=report)
     proof=dict(commit=commit,parents=parents,tree=tree,decision=decision,target=target,digest=summary,evidence=report['evidence'])
     return proof
