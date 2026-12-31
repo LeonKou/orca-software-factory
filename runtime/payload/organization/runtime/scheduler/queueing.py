@@ -14,7 +14,7 @@ EDGES={
     'VERIFYING':['READY_FOR_HANDOFF','HANDOFF_BLOCKED','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'HANDOFF_BLOCKED':['READY_FOR_HANDOFF','CANCELLED'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
-    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['AWAITING_FINAL','READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
 ACTIVE=('IN_PROGRESS','CODE_REVIEW','VERIFYING')
 
@@ -212,6 +212,10 @@ def _claim(t,worker,night,cutoff,preflight=None):
         require(not any(x['worker']==worker for x in locks),'执行者忙碌')
         now=time.time()
         deadline=item['deadline'] or now+c['budget']['max_minutes']*60
+        grants=rework.records(db,item,'rework.owner')
+        if grants and not item['attempt']:
+            deadline=min(deadline,grants[-1]['deadline'])
+            require(time.time()<deadline,'reworkExpired')
         if deadline<=now:
             return transition(db,t,'PAUSED','scheduler','BUDGET_EXCEEDED 时间到')
         if item['attempt']>=c['budget']['max_attempts']:
@@ -221,6 +225,7 @@ def _claim(t,worker,night,cutoff,preflight=None):
             preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
         state=rework.reserve(db,item,nonce)
+        require(time.time()<deadline,'reworkExpired')
         attempt=item['attempt']+1
         workspace=str(meta(p)/'workspaces'/f'{t}-{attempt}')
         db.execute('INSERT INTO task_locks VALUES(?,?,?,?,?,?,?)',(t,p,worker,nonce,now,min(deadline,now+60),encode(c['allowed_paths'])))

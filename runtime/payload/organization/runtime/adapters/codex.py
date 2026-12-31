@@ -4,7 +4,7 @@ import bounded
 import tempfile
 import time
 from pathlib import Path
-from core import ORG, ROOT, artifact, audit, clean, config, encode, meta, one, project, read, require, rows, save, task, transaction, uid
+from core import ORG, ROOT, artifact, audit, clean, config, digest, encode, meta, one, project, read, require, rows, save, task, transaction, uid
 from scheduler.queueing import execution_guard
 import rework
 from adapters import bridge
@@ -15,6 +15,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
     require(role in roles,'角色未注册')
     from library import supplement
     # Select once from the raw goal, before any transport-specific formatting.
+    if role=='reviewer' and t:
+        reviewed=dict(source=digest(context['source'].encode()),revision=context['revision'])
     context=supplement(role,user_goal,context)
     packet=clean(dict(project=p,goal=goal,context=context))
     require(len(encode(packet))<70000,'输入包超过 70k 字符')
@@ -73,6 +75,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                    (ended,ended,state,tokens,thread,detail,instance))
         audit(db,role,'return',p,t,dict(instance=instance,state=state,result=detail))
 
+    dispatched=False
     try:
         if t:
             execution_guard(bound_task)
@@ -87,6 +90,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             require(remaining>1,'原生调用时间不足')
             request=bridge.packet(cfg,role,p,t,instance,goal,context,remaining)
             request['deadline']=min(request['deadline'],deadline)
+            dispatched=True
             thread,tokens,result=submit(cfg,request)
         elif kind=='orca':
             with tempfile.TemporaryDirectory(prefix='ai-org-packet-') as directory:
@@ -94,6 +98,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                 env['PATH']=os.defpath+os.pathsep+str(Path(cfg['codex']).parent)
                 if t:
                     execution_guard(bound_task)
+                dispatched=True
                 proc=bounded.run(args,cwd=directory,input=prompt,capture_output=True,text=True,timeout=timeout,env=env)
             result=''
             for line in proc.stdout.splitlines():
@@ -116,9 +121,12 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             request=bridge.packet(cfg,role,p,t,instance,goal,context,timeout)
             if t:
                 request['deadline']=min(request['deadline'],deadline)
+            dispatched=True
             reply=bridge.run([cfg['cli']],encode(request),timeout)
             thread,tokens,result=bridge.validate_reply(request,reply)
         response=clean(dict(role=role,thread=thread,tokens=tokens,result=result,instance=instance))
+        if role=='reviewer' and t:
+            response.update(reviewed)
         path=meta(p)/'reports'/(instance+'.json')
         with transaction() as db:
             if t:
@@ -133,6 +141,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         return response
     except BaseException as error:
         with transaction() as db:
+            if not dispatched and t:
+                rework.note(db,bound_task,'rework.unsent',dict(instance=instance))
             finish(db,'FAILED',type(error).__name__)
         raise
 

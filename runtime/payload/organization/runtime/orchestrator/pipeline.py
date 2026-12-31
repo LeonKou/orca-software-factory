@@ -4,11 +4,12 @@ import os
 import platform
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
 from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, digest, encode, file_text,
-                  git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
+                  git, git_command, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
 from scheduler.queueing import (accepted_evidence, approved, check_dependencies, claim, execution_guard,
                                 fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
@@ -36,6 +37,14 @@ def source(item):
     return inside(location(item),json.loads(item['contract'])['allowed_paths'][0])
 
 
+def committed_source(item):
+    name=json.loads(item['contract'])['allowed_paths'][0]
+    cmd,env=git_command(location(item),'cat-file','blob',item['head']+':'+name)
+    result=bounded.run(cmd,env=env,capture_output=True,timeout=30)
+    require(result.returncode==0 and len(result.stdout)<=70000,'候选源码无效')
+    return result.stdout
+
+
 def scope(item,merged=None):
     workspace = location(item)
     c = validate(json.loads(item['contract']))
@@ -56,11 +65,12 @@ def scope(item,merged=None):
         merged=head
     require(head==(merged or item['base']) and not git(repo,'status','--porcelain'),'项目基线变化')
     require(not git(workspace,'status','--porcelain','--ignored'),'工作区包含未验证修改')
-    require(git(workspace,'diff','--name-only',item['base'],'HEAD').splitlines()==c['allowed_paths'],'变更越界或为空')
-    added,removed,_ = git(workspace,'diff','--numstat',item['base'],'HEAD').split(chr(9))
+    require(git(workspace,'diff','--name-only',item['base'],item['head']).splitlines()==c['allowed_paths'],'变更越界或为空')
+    added,removed,_ = git(workspace,'diff','--numstat',item['base'],item['head']).split(chr(9))
     require(int(added)+int(removed)<=c['budget']['max_changed_lines'] and int(removed)<=250,'BUDGET_EXCEEDED 行数或删除量')
     path = source(item)
     require(path.is_file() and path.stat().st_size<=70000,'变更文件无效')
+    require(path.read_bytes()==committed_source(item),'工作区与提交源码不符')
     return path
 
 
@@ -108,12 +118,14 @@ def review(item, *, nonce=None):
     else:
         require(item['status'] in (*RECHECK,rework.FINAL),'reworkReviewNotPlanned')
     execution_guard(item)
-    path=scope(item)
+    scope(item)
     t,p=item['id'],item['project']
     packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),
-                base_revision=item['base'],revision=item['head'],source=path.read_text(),
-                diff=git(location(item),'diff',item['base'],'HEAD'),principles=(ROOT/'brain/principles/CORE.md').read_text())
-    answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t,user_goal=packet['contract']['goal'])
+                base_revision=item['base'],revision=item['head'],source=committed_source(item).decode(),
+                diff=git(location(item),'diff','--no-ext-diff','--no-textconv',item['base'],item['head']),principles=(ROOT/'brain/principles/CORE.md').read_text())
+    answer=rework.final_receipt(item,packet['source']) if item['status']==rework.FINAL else None
+    if answer is None:
+        answer=invoke('reviewer',p,'独立审查当前变更，功能由独立驱动另验，仅据实际代码判断。仅输出 JSON {"result":"PASS 或 FAIL 或 NEEDS_HUMAN","findings":[{"severity":"P1","location":"file:line","reason":"具体理由"}]}。无 P0/P1 时可 PASS。',packet,t,user_goal=packet['contract']['goal'])
     data=structured(answer)
     require(data['result'] in ('PASS','FAIL','NEEDS_HUMAN') and isinstance(data['findings'],list),'审查响应无效')
     for f in data['findings']:
@@ -160,12 +172,17 @@ def verify(item,explore=False,*,delivery_guard=None,nonce=None):
     driver=web.identity() if ui else identity()
     require(driver==(LOADED_WEB if ui else LOADED_DRIVER),'验证驱动已变更，请重启验证进程')
     execution_guard(item)
-    if item['attempt']>1 and item['status']=='CODE_REVIEW':
-        result=bounded.self_test(path,c,dest.with_suffix(''))
-    else:
-        result=web.verify_ui(path,c,dest.with_suffix('')) if ui else verify_code(path,c,explore)
+    blob=committed_source(item)
+    with tempfile.TemporaryDirectory(prefix='factory-candidate-') as directory:
+        frozen=Path(directory)/path.name
+        frozen.write_bytes(blob)
+        if item['attempt']>1 and item['status']=='CODE_REVIEW':
+            result=bounded.self_test(frozen,c,dest.with_suffix(''))
+        else:
+            result=web.verify_ui(frozen,c,dest.with_suffix('')) if ui else verify_code(frozen,c,explore)
+        require(frozen.read_bytes()==blob,'验证输入变化')
     scope(item)
-    result.update(project_id=p,task_id=t,attempt_id=item['attempt'],revision=item['head'],environment=platform.platform()+' bwrap Python '+platform.python_version(),execution_time=time.time()-started,command_or_action='isolated CLI regression' if not explore else 'isolated CLI exploration',artifact_path=str(dest.relative_to(ROOT)),driver=driver,contract=digest(c),source=digest(path),at=started)
+    result.update(project_id=p,task_id=t,attempt_id=item['attempt'],revision=item['head'],environment=platform.platform()+' bwrap Python '+platform.python_version(),execution_time=time.time()-started,command_or_action='isolated CLI regression' if not explore else 'isolated CLI exploration',artifact_path=str(dest.relative_to(ROOT)),driver=driver,contract=digest(c),source=digest(blob),at=started)
     if ui:
         result.update(environment=platform.platform()+' bwrap Chromium '+result.get('chromium','unknown'),command_or_action='Playwright offline regression')
         if result['result']=='PASS':
@@ -202,13 +219,19 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         path=scope(item,merged)
         checks['2']=checks['3']='PASS'
         key=(t,item['attempt'],item['head'])
-        r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC,r.rowid DESC LIMIT 1',*key,db=db)
-        builder=one("SELECT thread FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t,db=db)
+        r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path,a.project AS owner_project,a.task AS owner_task FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC,r.rowid DESC LIMIT 1',*key,db=db)
+        builder=one("SELECT thread,project FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t,db=db)
+        require(builder['project']==item['project'] and r['owner_task']==t and r['owner_project']==item['project'],'审查实例归属不符')
         require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
         require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
-        require(digest(ROOT/r['path'])==one('SELECT digest FROM artifacts WHERE path=?',r['path'],db=db)['digest'],'审查工件变化')
+        require(digest(ROOT/r['path'])==one("SELECT digest FROM artifacts WHERE path=? AND project=? AND task=? AND kind='reviewer'",r['path'],item['project'],t,db=db)['digest'],'审查工件变化')
+        receipt=read(ROOT/r['path'])
+        require(receipt['instance']==r['instance'] and receipt['thread']==r['thread'] and
+                receipt['role']=='reviewer' and receipt.get('source')==digest(committed_source(item)) and
+                receipt.get('revision')==item['head'],'审查输入或实例不符')
         checks['5']='PASS'
-        ev=one('SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',*key,db=db)
+        ev=one('SELECT e.*,a.path,a.digest,a.task AS artifact_task,a.project AS artifact_project,a.kind FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',*key,db=db)
+        require(ev['artifact_task']==t and ev['artifact_project']==item['project'] and ev['kind']=='verification','验收工件归属不符')
         data=read(ROOT/ev['path'])
         recovery=managed_state(item,db).get('recovery')
         if recovery:
@@ -216,7 +239,7 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         require(ev['project']==item['project'] and ev['result']==data['result']=='PASS' and data['exit_code']==0,'验收失败')
         require(data==json.loads(ev['details']) and digest(ROOT/ev['path'])==ev['digest'] and ev['driver']==(web.identity() if c['verification_profile']==web.PROFILE else identity()),'证据或驱动变化')
         require(data['project_id']==item['project'] and data['task_id']==t and data['attempt_id']==item['attempt'] and data['artifact_path']==ev['path'],'证据归属不符')
-        require(data['contract']==digest(c) and data['source']==digest(path) and data['revision']==item['head'],'证据过期')
+        require(data['contract']==digest(c) and data['source']==digest(committed_source(item)) and data['revision']==item['head'],'证据过期')
         checks_needed=set(c['required_evidence'])
         if c['verification_profile']==web.PROFILE:
             web.check_media(data,c)
@@ -245,7 +268,7 @@ def gates(t,merged=None,db=None,*,rebuild=False):
 
 
 def delivery(item,report):
-    patch=git(location(item),'diff',item['base'],'HEAD')+chr(10)
+    patch=git(location(item),'diff','--no-ext-diff','--no-textconv',item['base'],item['head'])+chr(10)
     notes=dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(patch.encode()))
     return patch,notes
 

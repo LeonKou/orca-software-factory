@@ -4,7 +4,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from core import ROOT, audit, digest, encode, one, project, require, rows, task, transaction
+from core import ROOT, read, audit, digest, encode, one, project, require, rows, task, transaction
 
 
 WINDOW = 600
@@ -52,9 +52,9 @@ def evidence(db, item, kind):
     if kind == 'review':
         proof = rows('''SELECT r.*,a.path,a.digest FROM reviews r JOIN agent_instances i ON i.id=r.instance
             JOIN artifacts a ON a.path=i.result AND a.task=r.task WHERE r.task=? AND r.attempt=? AND r.revision=?
-            AND i.role='reviewer' AND i.task=r.task AND i.state='DONE' ORDER BY r.at DESC,r.rowid DESC LIMIT 1''', *key, db=db)
+            AND i.project=a.project AND a.project=(SELECT project FROM tasks WHERE id=r.task) AND a.kind='reviewer' AND i.role='reviewer' AND i.task=r.task AND i.state='DONE' ORDER BY r.at DESC,r.rowid DESC LIMIT 1''', *key, db=db)
     else:
-        proof = rows('''SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact AND a.task=e.task
+        proof = rows('''SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact AND a.task=e.task AND a.project=e.project AND e.project=(SELECT project FROM tasks WHERE id=e.task) AND a.kind='verification'
             WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1''', *key, db=db)
     if not proof or proof[0]['result'] != 'FAIL':
         return None
@@ -122,7 +122,8 @@ def permit(db, item):
     require(state['result'] == 'FAIL' and proof, 'reworkMissingEvidence')
     require(not records(db, item, 'rework.resolved'), 'reworkResolved')
     require(not records(db, item, 'rework.finding'), 'reworkNewFinding')
-    require(evidence(db, item, proof['kind']) == proof, 'reworkMissingEvidence')
+    original = dict(item, attempt=1, head=proof['revision'])
+    require(evidence(db, original, proof['kind']) == proof, 'reworkMissingEvidence')
     require(not rows("SELECT 1 FROM agent_instances WHERE task=? AND state='RUNNING'", item['id'], db=db), 'reworkInFlight')
     require(not rows('SELECT 1 FROM task_attempts WHERE task=? AND ended IS NULL', item['id'], db=db), 'reworkInFlight')
     return state
@@ -139,6 +140,10 @@ def reserve(db, item, nonce):
 
 
 def guard(db, item):
+    if item['status'] == FINAL and item['checkpoint'] == 'PAUSED':
+        grants = records(db, item, 'rework.owner')
+        require(grants and time.time() < grants[-1]['deadline'], 'reworkExpired')
+        return grants[-1]['deadline']
     if item['attempt'] <= 1 or item['status'] not in ('IN_PROGRESS', 'CODE_REVIEW'):
         return None
     claims = records(db, item, 'rework.claim')
@@ -198,7 +203,41 @@ def authorize(t, limit, deadline, signature):
         note(db, item, 'rework.owner', scope)
         if item['status'] == 'NEEDS_CHANGES':
             transition(db, t, 'PAUSED', 'owner', 'signed rework adjustment')
-        return transition(db, t, 'READY', 'owner', 'signed rework resume')
+        if item['checkpoint'] == FINAL and item['status'] == 'PAUSED':
+            resolved = records(db, item, 'rework.resolved')
+            require(resolved and resolved[-1]['revision'] == item['head'], 'reworkMissingEvidence')
+            return transition(db, t, FINAL, 'owner', 'signed final review resume')
+        ready = transition(db, t, 'READY', 'owner', 'signed rework resume')
+        require(item['attempt'] < json.loads(item['contract'])['budget']['max_attempts'], 'reworkExhausted')
+        permit(db, ready)
+        return ready
+
+
+def final_instance(db, item):
+    unsent = {entry['instance'] for entry in records(db, item, 'rework.unsent')}
+    for entry in reversed(records(db, item, 'rework.invoke.reviewer')):
+        if entry['instance'] in unsent:
+            continue
+        if rows('SELECT 1 FROM task_events WHERE task=? AND version=? AND status=? AND attempt=? AND revision=?',
+                item['id'], entry['version'], FINAL, item['attempt'], item['head'], db=db):
+            return entry['instance']
+
+
+def final_receipt(item, source):
+    instance = final_instance(None, item)
+    if not instance:
+        return None
+    result = one("""SELECT i.result,i.thread,a.digest FROM agent_instances i JOIN artifacts a
+        ON a.path=i.result AND a.task=i.task AND a.project=i.project AND a.kind=i.role
+        WHERE i.id=? AND i.task=? AND i.project=? AND i.role='reviewer' AND i.state='DONE'""",
+        instance, item['id'], item['project'])
+    path = ROOT / result['result']
+    require(path.resolve() == path and ROOT in path.parents and digest(path) == result['digest'], 'reworkMissingEvidence')
+    receipt = read(path)
+    require(receipt['instance'] == instance and receipt['thread'] == result['thread'] and
+            receipt['role'] == 'reviewer' and receipt.get('revision') == item['head'] and
+            receipt.get('source') == digest(source.encode()), 'reworkMissingEvidence')
+    return receipt
 
 
 def start_instance(db, item, role, instance):
@@ -212,7 +251,10 @@ def start_instance(db, item, role, instance):
     if state in ('IN_PROGRESS', 'CODE_REVIEW', FINAL):
         action = 'rework.invoke.' + role
         starts = records(db, item, action)
-        require(not any(entry['version'] == item['version'] for entry in starts), 'reworkAlreadySent')
+        if state == FINAL:
+            require(not final_instance(db, item), 'reworkAlreadySent')
+        else:
+            require(not any(entry['version'] == item['version'] for entry in starts), 'reworkAlreadySent')
         note(db, item, action, dict(version=item['version'], instance=instance))
 
 
