@@ -1,11 +1,12 @@
 import json
 import os
-import subprocess
+import bounded
 import tempfile
 import time
 from pathlib import Path
 from core import ORG, ROOT, artifact, audit, clean, config, encode, meta, one, project, read, require, rows, save, task, transaction, uid
 from scheduler.queueing import execution_guard
+import rework
 from adapters import bridge
 
 
@@ -42,11 +43,17 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         require(len(sent)+count('started>=?',today)<limits['organization']['max_calls_day'],'组织调用预算已用尽')
         require(sum(r['project']==p for r in sent)+count('project=? AND started>=?',p,today)<limits['project']['max_calls_day'],'项目调用预算已用尽')
         require(count("state='RUNNING'")<limits['agent']['max_inflight'],'实例并发已满')
+        if not t:
+            rework.advisory(p,db)
         if t:
             bound_task=task(t,db)
             item=execution_guard(bound_task,db)
             require(user_goal==json.loads(item['contract'])['goal'],'任务目标与合同不一致')
-            require(item['project']==p and item['status'] in ('IN_PROGRESS','CODE_REVIEW','VERIFYING','READY_FOR_HANDOFF','MERGE_BLOCKED'),'任务不可运行')
+            require(item['project']==p,'任务项目不符')
+            rework.start_instance(db,item,role,instance)
+            bound=rework.guard(db,item)
+            if bound:
+                deadline=min(bound,deadline or bound)
             require(count('task=?',t)<limits['task']['max_calls'],'任务调用预算已用尽')
             deadline=min(item['deadline'],deadline or item['deadline'])
         timeout=min(limits['agent']['max_seconds'],(deadline or start+3600)-start)
@@ -70,13 +77,16 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         if t:
             execution_guard(bound_task)
         bridge.probe(cfg)
+        timeout -= time.time()-start
+        require(timeout>0,'执行时间预算已用尽')
         if native:
             from adapters.native import submit
             if t:
                 execution_guard(bound_task)
-            remaining=timeout-(time.time()-start)
+            remaining=timeout
             require(remaining>1,'原生调用时间不足')
             request=bridge.packet(cfg,role,p,t,instance,goal,context,remaining)
+            request['deadline']=min(request['deadline'],deadline)
             thread,tokens,result=submit(cfg,request)
         elif kind=='orca':
             with tempfile.TemporaryDirectory(prefix='ai-org-packet-') as directory:
@@ -84,7 +94,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                 env['PATH']=os.defpath+os.pathsep+str(Path(cfg['codex']).parent)
                 if t:
                     execution_guard(bound_task)
-                proc=subprocess.run(args,cwd=directory,input=prompt,capture_output=True,text=True,timeout=timeout,env=env)
+                proc=bounded.run(args,cwd=directory,input=prompt,capture_output=True,text=True,timeout=timeout,env=env)
             result=''
             for line in proc.stdout.splitlines():
                 event=json.loads(line)
@@ -104,6 +114,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             if t:
                 execution_guard(bound_task)
             request=bridge.packet(cfg,role,p,t,instance,goal,context,timeout)
+            if t:
+                request['deadline']=min(request['deadline'],deadline)
             reply=bridge.run([cfg['cli']],encode(request),timeout)
             thread,tokens,result=bridge.validate_reply(request,reply)
         response=clean(dict(role=role,thread=thread,tokens=tokens,result=result,instance=instance))
@@ -111,6 +123,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
         with transaction() as db:
             if t:
                 execution_guard(bound_task,db)
+            else:
+                rework.advisory(p,db)
             require(not rows('SELECT id FROM agent_instances WHERE thread=?',thread,db=db),'禁止复用旧上下文')
             require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(p,db)['status'] not in ('PAUSED','ARCHIVED','BLOCKED'),'调用期间已停派')
             detail=save(path,response)

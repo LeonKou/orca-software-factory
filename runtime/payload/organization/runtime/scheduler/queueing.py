@@ -5,11 +5,12 @@ from pathlib import Path
 from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
 from decisions import request, protection, authorized
 from gates import web
+import rework
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
     'READY':['IN_PROGRESS'], 'IN_PROGRESS':['CODE_REVIEW','NEEDS_CHANGES'],
-    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES','AWAITING_FINAL'], 'AWAITING_FINAL':['VERIFYING'], 'VERIFYING':['READY_FOR_HANDOFF','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
     'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
@@ -48,7 +49,7 @@ def transition(db,t,new,actor,reason,evidence=None):
     db.execute('UPDATE tasks SET status=?,version=version+1,updated=?,reason=?,checkpoint=? WHERE id=?',(new,now,clean(reason),old,t))
     item=task(t,db)
     db.execute('INSERT INTO task_events(task,actor,previous,status,reason,at,revision,attempt,evidence,version) VALUES(?,?,?,?,?,?,?,?,?,?)',(t,actor,old,new,reason,now,item['head'] or item['base'],item['attempt'],encode(evidence),item['version']))
-    kind,to={'IN_PROGRESS':('TASK_ASSIGN','builder'),'CODE_REVIEW':('REVIEW_REQUEST','reviewer'),'VERIFYING':('VERIFY_REQUEST','verifier'),'NEEDS_CHANGES':('CHANGE_REQUEST','builder'),'BLOCKED':('TASK_BLOCKED','commander'),'READY_FOR_HANDOFF':('TASK_COMPLETE','release'),'AWAITING_APPROVAL':('DECISION_REQUEST','secretary')}.get(new,('TASK_PROGRESS','commander'))
+    kind,to={'IN_PROGRESS':('TASK_ASSIGN','builder'),'CODE_REVIEW':('TASK_PROGRESS','commander') if item['attempt']>1 else ('REVIEW_REQUEST','reviewer'),'VERIFYING':('VERIFY_REQUEST','verifier'),'NEEDS_CHANGES':('CHANGE_REQUEST','builder'),'BLOCKED':('TASK_BLOCKED','commander'),'READY_FOR_HANDOFF':('TASK_COMPLETE','release'),'AWAITING_APPROVAL':('DECISION_REQUEST','secretary')}.get(new,('TASK_PROGRESS','commander'))
     message(db,item,kind,actor,to,dict(status=new,reason=reason,evidence=evidence))
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
@@ -114,6 +115,9 @@ def enqueue(c):
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
         db.execute("INSERT INTO tasks(id,project,contract,status,priority,risk,base,created,updated) VALUES(?,?,?,'BACKLOG',?,?,?,?,?)",(t,p,encode(c),c['priority'],c['risk'],base,now,now))
+        if 'delivery_task' in c:
+            require(isinstance(c['delivery_task'],str) and c['delivery_task'], 'invalidDelivery')
+            rework.root_task(db,task(t,db))
         for dep in c.get('dependencies',[]):
             require(dep!=t and task(dep,db)['project']==p,'依赖无效或越界')
             db.execute('INSERT INTO task_dependencies VALUES(?,?)',(t,dep))
@@ -143,6 +147,7 @@ def execution_guard(item,db=None):
     require(all(current[k]==item[k] for k in ('project','contract','base','version')),'任务授权范围已改变')
     require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(current['project'],db)['status']=='ACTIVE','停止派发或项目暂停')
     require(approved(db,current),'授权已失效')
+    rework.guard(db,current)
     if current['status'] in ACTIVE:
         require(current['deadline'] and current['deadline']>time.time(),'执行时间预算已用尽')
     return current
@@ -165,6 +170,15 @@ def heartbeat(t,nonce):
 
 
 def claim(t,worker='builder-general-01',night=False,cutoff=None):
+    try:
+        return _claim(t,worker,night,cutoff)
+    except Refused as error:
+        if rows('SELECT id FROM tasks WHERE id=?',t):
+            rework.refusal(t,error)
+        raise
+
+
+def _claim(t,worker,night,cutoff):
     limits=config('budgets.yaml')
     with transaction() as db:
         item=task(t,db)
@@ -193,13 +207,15 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
             return transition(db,t,'BLOCKED','scheduler','开发次数已达上限')
         require(git(info['root'],'rev-parse','HEAD')==item['base'] and not git(info['root'],'status','--porcelain'),'源仓库有修改或基线已变更')
         nonce=uid('lease')
+        state=rework.reserve(db,item,nonce)
         attempt=item['attempt']+1
         workspace=str(meta(p)/'workspaces'/f'{t}-{attempt}')
         db.execute('INSERT INTO task_locks VALUES(?,?,?,?,?,?,?)',(t,p,worker,nonce,now,min(deadline,now+60),encode(c['allowed_paths'])))
         db.execute('INSERT INTO task_attempts VALUES(?,?,?,?,NULL,?,NULL)',(t,attempt,worker,now,workspace))
         db.execute('UPDATE tasks SET attempt=?,owner=?,deadline=? WHERE id=?',(attempt,worker,deadline,t))
         result=transition(db,t,'IN_PROGRESS','scheduler','独占租约 '+worker)
-        return dict(result,nonce=nonce,workspace=workspace)
+        rework.guard(db,result)
+        return dict(result,nonce=nonce,workspace=workspace,rework=state)
 
 
 def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
@@ -214,6 +230,11 @@ def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
             return transition(db,t,'MERGE_BLOCKED',actor,reason,evidence)
     limit=json.loads(item['contract'])['budget']['max_attempts']
     state='PAUSED' if pause else 'BLOCKED' if item['attempt']>=limit else 'NEEDS_CHANGES'
+    if item['attempt']>1 or item['status'] in ('READY_FOR_HANDOFF',rework.FINAL):
+        state='BLOCKED'
+    opened=rework.records(db,item,'rework.open')
+    if state=='NEEDS_CHANGES' and (not opened or not opened[0]['proof']):
+        state='BLOCKED'
     result=transition(db,t,state,actor,reason,evidence)
     if state in ('BLOCKED','PAUSED'):
         save(meta(item['project'])/'reports'/f'{t}-{item["attempt"]}-blocked.json',dict(problem=reason,attempts=item['attempt'],evidence=evidence,impact='当前任务及其依赖停止',next_step='核对失败工件、预算与合同，必要时重新规划',human=True))

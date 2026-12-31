@@ -1,0 +1,228 @@
+"""Canonical delivery and retry policy. Mutations run under BEGIN IMMEDIATE."""
+import json
+import time
+import unicodedata
+from pathlib import Path
+
+from core import ROOT, audit, digest, encode, one, project, require, rows, task, transaction
+
+
+WINDOW = 600
+FINAL = 'AWAITING_FINAL'
+
+
+def criteria(contract):
+    return sorted({' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+                   for value in contract['acceptance_criteria']})
+
+
+def root_task(db, item):
+    contract = json.loads(item['contract'])
+    target = criteria(contract)
+    parent = contract.get('delivery_task')
+    if parent:
+        main = task(parent, db)
+        require(main['project'] == item['project'] and main['id'] != item['id'], 'invalidDelivery')
+        return main
+    for other in rows('SELECT * FROM tasks WHERE project=? ORDER BY created,rowid', item['project'], db=db):
+        if other['id'] == item['id']:
+            break
+        if other['status'] == 'DONE' or (other['status'] == 'CANCELLED' and not other['attempt']):
+            continue
+        previous = json.loads(other['contract'])
+        if not previous.get('delivery_task') and criteria(previous) == target:
+            if other['status'] == 'CANCELLED' and not records(db, other, 'rework.open'):
+                continue
+            return other
+    return item
+
+
+def records(db, item, action):
+    return [json.loads(row['details']) for row in rows(
+        'SELECT details FROM audit_logs WHERE project=? AND task=? AND action=? ORDER BY id',
+        item['project'], item['id'], action, db=db)]
+
+
+def note(db, item, action, details):
+    audit(db, 'scheduler', action, item['project'], item['id'], details)
+
+
+def evidence(db, item, kind):
+    key = (item['id'], item['attempt'], item['head'])
+    if kind == 'review':
+        proof = rows('''SELECT r.*,a.path,a.digest FROM reviews r JOIN agent_instances i ON i.id=r.instance
+            JOIN artifacts a ON a.path=i.result AND a.task=r.task WHERE r.task=? AND r.attempt=? AND r.revision=?
+            AND i.role='reviewer' AND i.task=r.task AND i.state='DONE' ORDER BY r.at DESC,r.rowid DESC LIMIT 1''', *key, db=db)
+    else:
+        proof = rows('''SELECT e.*,a.path,a.digest FROM evidence e JOIN artifacts a ON a.id=e.artifact AND a.task=e.task
+            WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1''', *key, db=db)
+    if not proof or proof[0]['result'] != 'FAIL':
+        return None
+    row = proof[0]
+    path = ROOT / row['path']
+    if ROOT not in path.parents or path.resolve() != path or not path.is_file() or digest(path) != row['digest']:
+        return None
+    if kind == 'review':
+        failures = [f for f in json.loads(row['findings']) if f['severity'] in ('P0', 'P1')]
+    else:
+        data = json.loads(row['details'])
+        if data.get('contract') != digest(json.loads(item['contract'])) or data.get('result') != 'FAIL':
+            return None
+        failures = [data.get('error')] if data.get('error') and data.get('actions') else []
+    if not failures:
+        return None
+    return dict(kind=kind, id=row['id'], artifact=row['digest'], revision=item['head'], failures=failures)
+
+
+def report(db, item, kind, result):
+    if item['status'] in ('READY_FOR_HANDOFF', 'MERGE_BLOCKED', FINAL) or item['attempt'] > 1:
+        if result != 'PASS':
+            note(db, item, 'rework.finding', dict(kind=kind, result=result, revision=item['head']))
+        return
+    if result == 'PASS' or records(db, item, 'rework.open'):
+        return
+    first = one('SELECT min(at) AS at FROM reviews WHERE task=? AND attempt=?',
+                item['id'], item['attempt'], db=db)['at']
+    first = first if first is not None else time.time()
+    note(db, item, 'rework.open', dict(first=first, deadline=first + WINDOW, contract=digest(json.loads(item['contract'])),
+                                        proof=evidence(db, item, kind), result=result))
+
+
+def window(db, item):
+    opened = records(db, item, 'rework.open')
+    if opened:
+        state = opened[0].copy()
+    else:
+        # Existing installations retain the first report and previously spent attempts.
+        first = one('SELECT min(at) AS at FROM reviews WHERE task=?', item['id'], db=db)['at']
+        proof = evidence(db, item, 'review') or evidence(db, item, 'verify')
+        require(first and proof and item['attempt'] == 1, 'reworkMissingEvidence')
+        state = dict(first=first, deadline=first + WINDOW, proof=proof, result='FAIL',
+                     contract=digest(json.loads(item['contract'])))
+    state['limit'] = 1
+    state['used'] = max(item['attempt'] - 1, len(records(db, item, 'rework.claim')))
+    grants = records(db, item, 'rework.owner')
+    if grants:
+        state.update(limit=grants[-1]['limit'], deadline=grants[-1]['deadline'])
+    return state
+
+
+def permit(db, item):
+    main = root_task(db, item)
+    require(main['id'] == item['id'], 'reworkUseMainTask ' + main['id'])
+    if not item['attempt']:
+        require(item['status'] == 'READY', 'reworkMissingEvidence')
+        return None
+    require(item['status'] in ('NEEDS_CHANGES', 'READY'), 'reworkInactive')
+    state = window(db, item)
+    require(state['used'] < state['limit'], 'reworkExhausted')
+    require(state['first'] <= time.time() < state['deadline'], 'reworkExpired')
+    require(state['contract'] == digest(json.loads(item['contract'])), 'reworkScopeChanged')
+    proof = state['proof']
+    require(state['result'] == 'FAIL' and proof, 'reworkMissingEvidence')
+    require(not records(db, item, 'rework.resolved'), 'reworkResolved')
+    require(not records(db, item, 'rework.finding'), 'reworkNewFinding')
+    require(evidence(db, item, proof['kind']) == proof, 'reworkMissingEvidence')
+    require(not rows("SELECT 1 FROM agent_instances WHERE task=? AND state='RUNNING'", item['id'], db=db), 'reworkInFlight')
+    require(not rows('SELECT 1 FROM task_attempts WHERE task=? AND ended IS NULL', item['id'], db=db), 'reworkInFlight')
+    return state
+
+
+def reserve(db, item, nonce):
+    state = permit(db, item)
+    if state:
+        if not records(db, item, 'rework.open'):
+            note(db, item, 'rework.open', state)
+        note(db, item, 'rework.claim', dict(attempt=item['attempt'] + 1, nonce=nonce,
+                                            deadline=state['deadline'], proof=state['proof']['id']))
+    return state
+
+
+def guard(db, item):
+    if item['attempt'] <= 1 or item['status'] not in ('IN_PROGRESS', 'CODE_REVIEW'):
+        return None
+    claims = records(db, item, 'rework.claim')
+    require(claims and claims[-1]['attempt'] == item['attempt'], 'reworkMissingClaim')
+    claim = claims[-1]
+    lock = one('SELECT nonce,expires FROM task_locks WHERE task=?', item['id'], db=db)
+    require(lock['nonce'] == claim['nonce'] and time.time() < min(lock['expires'], claim['deadline']), 'reworkExpired')
+    return claim['deadline']
+
+
+def refusal(t, reason):
+    with transaction() as db:
+        item = task(t, db)
+        note(db, item, 'rework.denied', dict(reason=str(reason)[:240], version=item['version']))
+        if item['status'] in ('READY', 'NEEDS_CHANGES') and str(reason).startswith('rework'):
+            from scheduler.queueing import transition
+            transition(db, t, 'BLOCKED', 'scheduler', str(reason))
+
+
+def advisory(p, db=None):
+    # Unbound free-text packets have no trustworthy task or plan identity.
+    require(not rows("""SELECT 1 FROM tasks t WHERE project=? AND status NOT IN ('DONE','CANCELLED')
+        AND (status IN ('NEEDS_CHANGES','PAUSED','BLOCKED','AWAITING_FINAL','MERGE_BLOCKED') OR
+        EXISTS (SELECT 1 FROM audit_logs a WHERE a.task=t.id AND a.action='rework.open'))""", p, db=db),
+        'reworkTaskRequired')
+
+
+def owner_scope(t, limit, deadline, db=None):
+    item = task(t, db)
+    require(item['status'] in ('PAUSED', 'BLOCKED', 'NEEDS_CHANGES'), 'reworkInactive')
+    require(root_task(db, item)['id'] == t, 'reworkUseMainTask')
+    state = window(db, item) if item['attempt'] else None
+    require(type(limit) is int and 0 <= limit <= 100 and type(deadline) is int and deadline > time.time(), 'reworkOwnerScope')
+    return dict(operation='factory.rework.resume.v1', project=item['project'], task=t, version=item['version'],
+                contract=digest(json.loads(item['contract'])), revision=item['head'], base=item['base'],
+                first=state['first'] if state else None, used=state['used'] if state else 0,
+                limit=limit, deadline=deadline, site=digest(str(ROOT)))
+
+
+def authorize(t, limit, deadline, signature):
+    """Only a signature over this exact revision, version and absolute limits can resume."""
+    import subprocess
+    from scheduler.queueing import approved, transition
+    key = ROOT / 'decision-center/policies/rework-owner.pub'
+    require(key.is_file() and key.resolve() == key and key.stat().st_nlink == 1, 'reworkOwnerKeyMissing')
+    signature = Path(signature)
+    require(signature.is_file() and signature.stat().st_size <= 16384, 'reworkSignature')
+    scope = owner_scope(t, limit, deadline)
+    result = subprocess.run(['/usr/bin/openssl', 'dgst', '-sha256', '-verify', str(key), '-signature', str(signature)],
+                            input=(encode(scope) + '\n').encode(), capture_output=True, timeout=5)
+    require(result.returncode == 0, 'reworkSignature')
+    with transaction() as db:
+        require(scope == owner_scope(t, limit, deadline, db), 'reworkStaleGrant')
+        item = task(t, db)
+        require(approved(db, item) and project(item['project'], db)['status'] == 'ACTIVE', 'reworkInactive')
+        require(not item['deadline'] or time.time() < item['deadline'], 'taskExpired')
+        note(db, item, 'rework.owner', scope)
+        if item['status'] == 'NEEDS_CHANGES':
+            transition(db, t, 'PAUSED', 'owner', 'signed rework adjustment')
+        return transition(db, t, 'READY', 'owner', 'signed rework resume')
+
+
+def start_instance(db, item, role, instance):
+    state = item['status']
+    if role == 'builder':
+        require(state == 'IN_PROGRESS', 'reworkLeaseRequired')
+    else:
+        require(role == 'reviewer' and (state in (FINAL, 'READY_FOR_HANDOFF', 'MERGE_BLOCKED') or
+                (state == 'CODE_REVIEW' and item['attempt'] == 1)), 'reworkReviewNotPlanned')
+    require(not rows("SELECT 1 FROM agent_instances WHERE task=? AND state='RUNNING'", item['id'], db=db), 'reworkInFlight')
+    if state in ('IN_PROGRESS', 'CODE_REVIEW', FINAL):
+        action = 'rework.invoke.' + role
+        starts = records(db, item, action)
+        require(not any(entry['version'] == item['version'] for entry in starts), 'reworkAlreadySent')
+        note(db, item, action, dict(version=item['version'], instance=instance))
+
+
+def check_instance(request, instance=None):
+    from scheduler.queueing import execution_guard
+    item = task(request['task'])
+    execution_guard(item)
+    row = one('SELECT task,project,role,state FROM agent_instances WHERE id=?', instance or request['request'])
+    require(row == dict(task=item['id'], project=item['project'], role=request['role'], state='RUNNING') and
+            time.time() < request['deadline'] and item['project'] == request['project'], 'reworkInactive')
+    require((request['role'] == 'builder' and item['status'] == 'IN_PROGRESS') or
+            (request['role'] == 'reviewer' and item['status'] in ('CODE_REVIEW', FINAL, 'READY_FOR_HANDOFF', 'MERGE_BLOCKED')),
+            'reworkInactive')

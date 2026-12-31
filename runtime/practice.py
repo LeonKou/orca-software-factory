@@ -54,6 +54,8 @@ def plan(root, bot_root=None):
     if set(specs) != set(RULES['roles']) or set(specs) != set(RULES['methods']):
         raise ValueError('Role coverage')
     add(org/'config/practice.json',serialize(RULES))
+    if bot_root:
+        add(root/'scripts/role_entry.py',(SOURCE/'scripts/role_entry.py').read_text())
     principles = root/'brain/principles/CORE.md'
     add(principles,section(principles.read_text()))
     for role, spec in specs.items():
@@ -77,6 +79,11 @@ def plan(root, bot_root=None):
             if live.read_bytes()!=original:
                 raise ValueError('Local skill conflict: '+role)
             add(live,updated)
+            launcher = SOURCE/'scripts/role_entry.py'
+            for target, text in [(native/'role_entry.py',launcher.read_text()), (native/'factory-root',str(root)+'\n')]:
+                if target.exists() and target.read_text()!=text:
+                    raise ValueError('Local entry conflict: '+role)
+                add(target,text)
             soul = home/'SOUL.md'
             add(soul,section(soul.read_text(),role))
         latest = digest(updated.encode())

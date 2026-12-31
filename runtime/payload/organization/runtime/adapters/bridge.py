@@ -1,6 +1,7 @@
 """One stdin/stdout JSON exchange per call. Role output cannot grant approval."""
 import json
 import os
+import bounded
 import subprocess
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ FEATURES={'fresh_context','no_tools','scoped_messages','correlated_reply','role_
 
 def run(args, payload=None, timeout=15):
     try:
-        proc=subprocess.run(args,input=payload or '',text=True,capture_output=True,timeout=timeout,cwd=ROOT)
+        proc=bounded.run(args,input=payload or '',text=True,capture_output=True,timeout=timeout,cwd=ROOT)
         require(proc.returncode==0,'平台进程失败 '+str(proc.returncode))
         return json.loads(proc.stdout)
     except subprocess.TimeoutExpired as exc:
@@ -89,13 +90,13 @@ def probe(cfg,read_only=False):
                 require(actual in config('role-skills.json')[role].get('previous',[]),'目标原生技能漂移 '+role)
                 legacy.append(role)
         for command,flag in [('send','--chat'),('inbox','--run'),('reply','--id')]:
-            out=subprocess.run([cli,'orchestration',command,'--help'],capture_output=True,text=True,timeout=10)
+            out=bounded.run([cli,'orchestration',command,'--help'],capture_output=True,text=True,timeout=10)
             require(out.returncode==0 and flag in out.stdout+out.stderr,'Orca 消息能力缺失 '+command)
         if cfg.get('executor')!='native':
             codex=executable(cfg['codex'])
-            out=subprocess.run([codex,'--version'],capture_output=True,text=True,timeout=10)
+            out=bounded.run([codex,'--version'],capture_output=True,text=True,timeout=10)
             require(out.returncode==0 and out.stdout.strip()=='codex-cli 0.173.0','Codex 版本不匹配')
-        v=subprocess.run([cli,'--version'],capture_output=True,text=True,timeout=10,check=True)
+        v=bounded.run([cli,'--version'],capture_output=True,text=True,timeout=10,check=True)
         require(v.stdout.strip()=='1.4.326','Orca 版本待复核')
     else:
         require(kind=='ade','未知平台')
@@ -117,6 +118,8 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
     sent=[read(f)['request'] for f in (ROOT/'data/outbox').glob('native-*.json') if f.stat().st_mtime>=daily]
     require(len(sent)+one('SELECT count(*) n FROM agent_instances WHERE started>=?',daily)['n']<limits['organization']['max_calls_day'],'原生调用预算已用尽')
     require(sum(r['project']==project for r in sent)+one('SELECT count(*) n FROM agent_instances WHERE project=? AND started>=?',project,daily)['n']<limits['project']['max_calls_day'],'项目调用预算已用尽')
+    from rework import advisory
+    advisory(project)
     role_skill(role)
     probe(cfg,read_only)
     from library import supplement
@@ -129,6 +132,7 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
         body=('软件工厂便携版原生只读连通性测试。仅根据本次校验请求答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
     record=ROOT/'data/outbox'/(req['request']+'.json')
     save(record,dict(request=req,run=run_id,state='SUBMITTING'))
+    advisory(project)
     receipt=run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new','--to','bot:'+req['bot'],'--subject',req['request'],'--body-file','-','--json'],body,30)
     require(receipt.get('ok',True),'原生消息提交失败')
     saved_run=receipt.get('result',{}).get('run_id') or run_id
@@ -143,6 +147,9 @@ def native_receive(cfg,key):
     saved=read(record)
     req=saved['request']
     require(req['bot']==bindings(cfg)[req['role']] and key==req['request'],'目标已变更')
+    from rework import advisory
+    advisory(req['project'])
+    require(time.time()<req['deadline'],'迟到回执')
     if saved['state']=='RECEIVED':
         return saved['reply']
     _,reply=find_reply(cfg,saved)
