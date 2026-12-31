@@ -738,7 +738,24 @@ def exercise(root, strategy):
     commit = git(work, 'commit-tree', head+'^{tree}', *parents, '-m', 'Merged')
     git(work, 'push', 'origin', commit+':trunk')
     proof['merge'] = commit
-    approve(act('sync')['recordApproval'])
+    registration = act('sync')['recordApproval']
+    approve(registration)
+
+    def replace_worktree(name):
+        # Git changes the checkout while Orca still reports the original instance.
+        saved = root/name
+        git(source, 'worktree', 'move', str(work), str(saved))
+        git(saved, 'switch', '--detach')
+        git(source, 'worktree', 'add', '-q', str(work), branch)
+        assert git(saved, 'rev-parse', 'HEAD') == git(work, 'rev-parse', 'HEAD') == head
+        return saved
+
+    def checkout_snapshot():
+        index = Path(git(work, 'rev-parse', '--absolute-git-dir'))/'index'
+        return (work.stat().st_ino, index, index.read_bytes(), (work/'cli.py').read_bytes(),
+                git(work, 'symbolic-ref', 'HEAD'), git(source, 'rev-parse', branch),
+                git(bare, 'rev-parse', branch), git(source, 'worktree', 'list', '--porcelain'))
+
     def hidden_edit(flag, operation):
         tracked = work/'cli.py'
         original = tracked.read_bytes()
@@ -755,9 +772,22 @@ def exercise(root, strategy):
     for flag in ('assume-unchanged', 'skip-worktree'):
         hidden_edit(flag, lambda: record_merge(task_id, commit))
         assert not rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)
+    replace_worktree('before-registration')
+    before = checkout_snapshot()
+    refused(lambda: record_merge(task_id, commit), '需匹配的主人限时批准')
+    assert checkout_snapshot() == before
+    assert not rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)
+    renewed = request_record(task_id)
+    assert renewed['digest'] != registration['digest']
+    assert decide(renewed['decision']) == 'APPROVED'
     assert record_merge(task_id, commit)['status'] == 'DONE'
-    approve(act('archive'))
-    act('archive')
+    archive = act('archive')
+    approve(archive)
+    replace_worktree('before-archive')
+    renewed = act('archive')
+    assert renewed['digest'] != archive['digest']
+    assert decide(renewed['decision']) == 'APPROVED'
+    assert act('archive')['archived']
     token = act('preview')['preview']
     def remove():
         return act('remove', preview=token)
@@ -786,11 +816,26 @@ def exercise(root, strategy):
             during_tip(remove, key, value, reason, hit=4)
             assert not calls and work.exists()
             assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
+        saved = replace_worktree('before-removal')
+        before = checkout_snapshot()
+        refused(remove, 'staleReview')
+        refused(lambda: act('remote-delete', preview=token), 'staleReview')
+        refused(lambda: decide(other), 'staleReview')
+        assert checkout_snapshot() == before and not calls
+        assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
+        refreshed = act('preview')['preview']
+        assert refreshed != token
+        token = refreshed
+        renewed = remove()
+        assert renewed['decision'] != local['decision'] and not calls
+        assert decide(renewed['decision']) == 'APPROVED'
+        assert checkout_snapshot() == before
         try:
             remove()
         except InterruptedError:
             assert strategy == 'squash'
         assert remove()['removed'] and len(calls) == 1
+        assert (saved/'cli.py').read_bytes() == before[3]
     assert git(source, 'rev-parse', branch) == git(bare, 'rev-parse', branch) == head
     assert rows('SELECT status FROM decisions WHERE id=?', other)[0]['status'] == 'SUPERSEDED'
     assert not (live/'decision-center/pending'/(other+'.json')).exists()

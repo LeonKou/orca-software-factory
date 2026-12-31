@@ -508,8 +508,17 @@ class Checkout:
     def identify(self):
         tree=Path(git(self.path,'rev-parse','--absolute-git-dir'))
         common=Path(git(self.path,'rev-parse','--path-format=absolute','--git-common-dir'))
-        return {name:(str(p),p.stat().st_dev,p.stat().st_ino)
-                for name,p in [('worktree',self.path),('gitdir',tree),('common',common)]}
+        identity={}
+        for name,path in [('worktree',self.path),('gitdir',tree),('common',common)]:
+            info=path.stat()
+            identity[name]=(str(path),info.st_dev,info.st_ino)
+        if tree!=common:
+            # A remove/add can reuse both directory inodes. Git creates this
+            # link to the common repository once per linked worktree.
+            marker=(tree/'commondir').lstat()
+            require(stat.S_ISREG(marker.st_mode),'registryConflict')
+            identity['commondir']=(marker.st_dev,marker.st_ino,marker.st_ctime_ns)
+        return identity
 
     def verify(self,expected):
         require(self.identify()==self.identity and self.path.resolve()==self.path,'registryConflict')
@@ -638,8 +647,8 @@ def completed_position(state,clone,tip,db=None):
     git(root,'merge-base','--is-ancestor',state['synced'],tip)
     git(root,'merge-base','--is-ancestor',state['merged']['commit'],revision)
     git(root,'merge-base','--is-ancestor',revision,tip)
-    verify_local_targets(state,clone,revision,tip)
-    return dict(synced=tip,managedRevision=revision)
+    identities=verify_local_targets(state,clone,revision,tip)
+    return dict(synced=tip,managedRevision=revision,checkouts=identities)
 
 
 def final_targets(state,*,writing):
@@ -683,6 +692,9 @@ def cleanup_scope(item,state,action,db=None,*,writing=False):
     if action!='archive':
         require(pushed==git(state['workspace'],'rev-parse','@{upstream}'),'unpublished')
     position=completed_position(state,clone,state['synced'],db)
+    # Bind preview, owner decision and final execution to the live checkouts.
+    # A new preview can authorize a replacement without rewriting the sync receipt.
+    scope['checkouts']=position.pop('checkouts')
     require(all(state.get(k)==v for k,v in position.items()),'staleReview')
     require(all(state[k]==v for k,v in artifacts(item,state['paths']).items()),'staleReview')
     return scope
@@ -1078,7 +1090,7 @@ def manage(op,params):
         if changed:
             require(approval_id(db,item['project'],t,'policy','ade:reconfirm:'+branch,digest(scope))==receipt['decision'],'staleReview')
         supersede_handoff(db,item)
-        updated=dict(state,**position,checks=proof)
+        updated=dict(state,synced=tip,managedRevision=position['managedRevision'],checks=proof)
         if updated!=state:
             event='ade.reconfirmed' if changed else 'ade.tip-refreshed'
             audit(db,'portfolio',event,item['project'],t,updated)
