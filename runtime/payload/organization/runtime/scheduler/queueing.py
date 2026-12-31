@@ -2,14 +2,15 @@ import json
 import re
 import time
 from pathlib import Path
-from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, require, rows, save, scope_path, task, transaction, uid
-from decisions import request, protection, authorized
+from core import ORG, ROOT, Refused, audit, clean, config, digest, encode, git, managed_state, meta, one, project, read, refresh_intent, require, rows, save, scope_path, task, transaction, uid
+from decisions import request, protection, authorized, supersede_handoff
 from gates import web
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
     'READY':['IN_PROGRESS'], 'IN_PROGRESS':['CODE_REVIEW','NEEDS_CHANGES'],
-    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'CODE_REVIEW':['VERIFYING','NEEDS_CHANGES'], 'VERIFYING':['READY_FOR_HANDOFF','HANDOFF_BLOCKED','NEEDS_CHANGES','AWAITING_APPROVAL'],
+    'HANDOFF_BLOCKED':['READY_FOR_HANDOFF','CANCELLED'],
     'NEEDS_CHANGES':['IN_PROGRESS'], 'AWAITING_APPROVAL':['READY','NEEDS_CHANGES'],
     'READY_FOR_HANDOFF':['NEEDS_CHANGES','BLOCKED','MERGE_BLOCKED'], 'MERGE_BLOCKED':['READY_FOR_HANDOFF'], 'DONE':[], 'PAUSED':['READY','NEEDS_CHANGES','AWAITING_APPROVAL'],
     'BLOCKED':['READY','NEEDS_CHANGES'], 'FAILED':[], 'CANCELLED':[]}
@@ -37,13 +38,15 @@ def message(db,item,kind,actor,to,payload,mid=None):
 def transition(db,t,new,actor,reason,evidence=None):
     item=task(t,db)
     old=item['status']
-    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED','DONE',new)
+    exceptional=new in ('PAUSED','CANCELLED','BLOCKED','FAILED') and old not in ('CANCELLED','FAILED','READY_FOR_HANDOFF','MERGE_BLOCKED','HANDOFF_BLOCKED','DONE',new)
     closure=old=='READY_FOR_HANDOFF' and new=='DONE' and actor=='release'
     if closure:
         from orchestrator.closure import merge_proof
         evidence=merge_proof(db,item,evidence)
     release=actor=='portfolio' and new=='CANCELLED' and old in ('READY_FOR_HANDOFF','MERGE_BLOCKED','NEEDS_CHANGES','BLOCKED')
     require(new in EDGES[old] or exceptional or closure or release,f'禁止跳转 {old} → {new}')
+    if old=='READY_FOR_HANDOFF' or new in ('DONE','FAILED','CANCELLED','MERGE_BLOCKED','HANDOFF_BLOCKED'):
+        supersede_handoff(db,item)
     now=time.time()
     db.execute('UPDATE tasks SET status=?,version=version+1,updated=?,reason=?,checkpoint=? WHERE id=?',(new,now,clean(reason),old,t))
     item=task(t,db)
@@ -53,7 +56,10 @@ def transition(db,t,new,actor,reason,evidence=None):
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
         db.execute('UPDATE tasks SET owner=NULL WHERE id=?',(t,))
-        db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
+        if old=='HANDOFF_BLOCKED':
+            db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND n=?',(now,new,t,item['attempt']))
+        else:
+            db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
     audit(db,actor,'transition',item['project'],t,dict(previous=old,status=new,reason=reason))
     return task(t,db)
 
@@ -109,7 +115,7 @@ def enqueue(c):
             origin=git(root,'config','--local','--default','','--get','factory.source')
             if origin:
                 branch=git(root,'branch','--show-current')
-                require(Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
+                require(not refresh_intent(p,db) and Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
                         and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
@@ -164,7 +170,11 @@ def heartbeat(t,nonce):
         db.execute("UPDATE agent_instances SET heartbeat=? WHERE task=? AND state='RUNNING'",(now,t))
 
 
-def claim(t,worker='builder-general-01',night=False,cutoff=None):
+def check_dependencies(t,db):
+    require(not rows("SELECT requires FROM task_dependencies JOIN tasks ON requires=tasks.id WHERE task=? AND status NOT IN ('READY_FOR_HANDOFF','DONE')",t,db=db),'依赖尚未完成')
+
+
+def claim(t,worker='builder-general-01',night=False,cutoff=None,*,preflight=None):
     limits=config('budgets.yaml')
     with transaction() as db:
         item=task(t,db)
@@ -174,7 +184,7 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
         require(info['status']=='ACTIVE' and min(info['level'],config('autonomy.yaml')['level'])>=1,'项目不可执行')
         require(not one('SELECT stopped FROM organizations',db=db)['stopped'],'全局停止')
         require(item['status'] in ('READY','NEEDS_CHANGES') and approved(db,item),'任务不可领取或授权缺失')
-        require(not rows("SELECT requires FROM task_dependencies JOIN tasks ON requires=tasks.id WHERE task=? AND status NOT IN ('READY_FOR_HANDOFF','DONE')",t,db=db),'依赖尚未完成')
+        check_dependencies(t,db)
         if night:
             require(c['risk']=='low' and not protection(c) and approved(db,item,'night') and cutoff and time.time()<cutoff,'夜班范围或时间不合规')
         locks=rows('SELECT * FROM task_locks',db=db)
@@ -192,6 +202,8 @@ def claim(t,worker='builder-general-01',night=False,cutoff=None):
         if item['attempt']>=c['budget']['max_attempts']:
             return transition(db,t,'BLOCKED','scheduler','开发次数已达上限')
         require(git(info['root'],'rev-parse','HEAD')==item['base'] and not git(info['root'],'status','--porcelain'),'源仓库有修改或基线已变更')
+        if preflight:
+            preflight(meta(p)/'releases'/t)
         nonce=uid('lease')
         attempt=item['attempt']+1
         workspace=str(meta(p)/'workspaces'/f'{t}-{attempt}')
@@ -210,7 +222,6 @@ def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
             if item['status']=='MERGE_BLOCKED':
                 audit(db,actor,'merge.recheck.failed',item['project'],t,dict(reason=reason,evidence=evidence))
                 return item
-            db.execute("UPDATE decisions SET status='SUPERSEDED' WHERE task=? AND target LIKE 'record-merge:%' AND status IN ('PENDING','DEFERRED')",(t,))
             return transition(db,t,'MERGE_BLOCKED',actor,reason,evidence)
     limit=json.loads(item['contract'])['budget']['max_attempts']
     state='PAUSED' if pause else 'BLOCKED' if item['attempt']>=limit else 'NEEDS_CHANGES'
@@ -218,6 +229,14 @@ def fail(db,t,reason,evidence=None,actor='verifier',pause=False):
     if state in ('BLOCKED','PAUSED'):
         save(meta(item['project'])/'reports'/f'{t}-{item["attempt"]}-blocked.json',dict(problem=reason,attempts=item['attempt'],evidence=evidence,impact='当前任务及其依赖停止',next_step='核对失败工件、预算与合同，必要时重新规划',human=True))
     return result
+
+
+def accepted_evidence(db,item):
+    if item['status']!='VERIFYING':
+        return None
+    latest=rows("""SELECT id,result FROM evidence WHERE project=? AND task=? AND attempt=? AND revision=?
+                   ORDER BY at DESC,rowid DESC LIMIT 1""",item['project'],item['id'],item['attempt'],item['head'],db=db)
+    return latest[0]['id'] if latest and latest[0]['result']=='PASS' else None
 
 
 def recover():
@@ -231,7 +250,10 @@ def recover():
             info={'exists':path.exists(),'revision':None,'dirty':None,'external':'禁止远程操作'}
             if (path/'.git').exists():
                 info.update(revision=git(path,'rev-parse','HEAD'),dirty=bool(git(path,'status','--porcelain')))
-            state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
+            if accepted_evidence(db,current):
+                state=transition(db,t,'HANDOFF_BLOCKED','scheduler','验收后租约中断，请核对证据并重试交接',info)
+            else:
+                state=fail(db,t,'租约已过期，保留现场并重新审验',info,'scheduler',current['deadline']<=now or bool(info['dirty']))
             result.append([t,state['status'],info])
         db.execute("UPDATE agent_instances SET state='INTERRUPTED',ended=? WHERE state='RUNNING' AND heartbeat<?",(now,now-config('budgets.yaml')['agent']['max_seconds']-60))
         audit(db,'scheduler','recover',details=result)

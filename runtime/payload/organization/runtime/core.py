@@ -7,7 +7,6 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,12 +51,16 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def file_text(data):
+    return data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n'
+
+
 def save(path, data):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(uid('.write'))
     try:
-        temp.write_text(data if isinstance(data,str) else json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+        temp.write_text(file_text(data))
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
@@ -150,6 +153,13 @@ def task(t,db=None):
     return one('SELECT * FROM tasks WHERE id=?',t,db=db)
 
 
+def refresh_intent(p,db):
+    recent=rows("""SELECT action,details FROM audit_logs WHERE project=?
+        AND action IN ('ade.refresh-intent','ade.refresh') ORDER BY id DESC LIMIT 1""",p,db=db)
+    if recent and recent[0]['action']=='ade.refresh-intent':
+        return json.loads(recent[0]['details'])
+
+
 def managed_state(item,db=None):
     # A partial observation records Git positions, never an approved handoff.
     records=rows("""SELECT details FROM audit_logs WHERE project=? AND task=?
@@ -185,24 +195,10 @@ def git_command(root,*args):
     return cmd,env
 
 
-applied_index=ContextVar('applied_index',default=None)
-
-
-def index_identity(index):
-    # Ignore access time. A changed index inode or metadata after apply
-    # invalidates our right to undo it, even when its tree is identical.
-    stat=index.stat()
-    return stat.st_dev,stat.st_ino,stat.st_ctime_ns,stat.st_mtime_ns
-
-
 def git(root,*args):
     cmd,env=git_command(root,*args)
     proc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30)
     require(proc.returncode==0,'Git '+args[0]+' 失败 '+SECRET.sub('[redacted]',proc.stderr[:240]))
-    if args[:2]==('apply','--index'):
-        receipt=applied_index.get()
-        if receipt and receipt['path']==root and receipt['patch']==args[-1]:
-            receipt['written']=index_identity(receipt['index'])
     return proc.stdout.rstrip('\n')
 
 

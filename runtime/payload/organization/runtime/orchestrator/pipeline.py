@@ -1,14 +1,18 @@
+import errno
 import json
 import os
 import platform
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
-from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, digest, encode,
+from core import (ROOT, ORG, Refused, artifact, audit, clean, config, context, digest, encode, file_text,
                   git, inside, managed_state, meta, one, project, read, require, rows, save, task, transaction, uid)
-from scheduler.queueing import (approved, claim, execution_guard, fail, heartbeat, lease, message, transition, validate)
+from scheduler.queueing import (accepted_evidence, approved, check_dependencies, claim, execution_guard,
+                                fail, heartbeat, lease, message, transition, validate)
 from adapters.codex import invoke, structured
+from decisions import supersede_handoff
 from gates.driver import identity, verify_code
 
 from gates import web
@@ -35,6 +39,8 @@ def scope(item,merged=None):
     c = validate(json.loads(item['contract']))
     repo = project(item['project'])['root']
     require(workspace.resolve()==workspace and git(workspace,'rev-parse','--show-toplevel')==str(workspace),'工作区不符')
+    require(git(workspace,'rev-parse','--path-format=absolute','--git-common-dir')==
+            git(repo,'rev-parse','--path-format=absolute','--git-common-dir'),'工作区仓库不符')
     require(git(workspace,'branch','--show-current')==branch(item),'分支不符')
     require(git(workspace,'rev-parse','HEAD')==item['head'] and git(workspace,'show','-s','--format=%P','HEAD')==item['base'],'版本不符')
     head=git(repo,'rev-parse','HEAD')
@@ -108,6 +114,7 @@ def review(item):
         current=execution_guard(item,db)
         require(current['head']==item['head'] and current['version']==item['version'],'版本过期')
         db.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)',(uid('R'),t,item['attempt'],item['head'],answer['instance'],data['result'],encode(data['findings']),time.time()))
+        supersede_handoff(db,current)
         message(db,task(t,db),'REVIEW_RESULT','reviewer','commander',data)
         if current['status'] in RECHECK and data['result']!='PASS':
             fail(db,t,encode(data),actor='reviewer')
@@ -146,10 +153,11 @@ def verify(item,explore=False,*,delivery_guard=None):
         save(dest,clean(result))
         aid=artifact(db,p,t,'verification',dest)
         db.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',(eid,p,t,item['attempt'],item['head'],c['verification_profile'],driver,result['result'],encode(result),aid,time.time()))
+        supersede_handoff(db,current)
         message(db,task(t,db),'VERIFY_RESULT','verifier','commander',dict(evidence=eid,result=result['result']))
         if current['status'] in RECHECK and result['result']!='PASS':
             fail(db,t,result.get('error','回归失败'),result['artifact_path'])
-    if result['result']=='PASS' and current['status'] in RECHECK:
+    if result['result']=='PASS' and current['status'] in (*RECHECK,'HANDOFF_BLOCKED'):
         handoff(t,recheck=True,delivery_guard=delivery_guard)
     return dict(id=eid,**result)
 
@@ -190,25 +198,148 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
         checks['8']='PASS'
-        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or (rebuild and item['status']=='MERGE_BLOCKED'),'禁止交付当前状态')
-        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
-            folder=meta(item['project'])/'releases'/t/item['head']
-            notes=read(folder/'notes.json')
-            require(notes['review']==r['path'] and notes['evidence']==ev['path'],'需重新生成当前交接清单')
-            require(notes['revision']==item['head'] and notes['base']==item['base'] and notes['rollback'],'交接记录版本不一致')
-            require(notes['patch']==digest(folder/'change.patch') and (folder/'change.patch').read_text()==git(location(item),'diff',item['base'],'HEAD')+chr(10),'交接补丁已变化')
+        require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or
+                (rebuild and item['status'] in ('MERGE_BLOCKED','HANDOFF_BLOCKED')),'禁止交付当前状态')
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
         checks['9']='PASS'
         report['result']='PASS'
+        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
+            if recovery:
+                require(last_delivery(item,db).get('recovery')==recovery['previousEvidence'],'交接保全尚未完成')
+            report['delivery']=check_delivery(item,report)
     except (ValueError,OSError,KeyError,TypeError) as exc:
-        report['reason']=str(exc)
+        if checks['9']=='PASS':
+            report['deliveryInvalid']=True
+        checks['9']='BLOCKED'
+        report.update(result='BLOCKED',reason=str(exc))
     return report
 
 
-def handoff(t,*,recheck=False,delivery_guard=None):
+def delivery(item,report):
+    patch=git(location(item),'diff',item['base'],'HEAD')+chr(10)
+    notes=dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(patch.encode()))
+    return patch,notes
+
+
+def unique_fields(pairs):
+    fields=dict(pairs)
+    require(len(fields)==len(pairs),'交接清单含重复字段')
+    return fields
+
+
+def check_delivery(item,report):
+    folder=meta(item['project'])/'releases'/item['id']/item['head']
+    patch=folder/'change.patch'
+    notes=folder/'notes.json'
+    require(folder.resolve()==folder and all(p.resolve()==p and p.is_file() for p in (patch,notes)),'交接文件缺失或路径异常')
+    expected,manifest=delivery(item,report)
+    raw=notes.read_bytes()
+    require(encode(json.loads(raw.decode(),object_pairs_hook=unique_fields))==encode(manifest),'需重新生成当前交接清单')
+    require(patch.read_bytes()==expected.encode(),'交接补丁已变化')
+    return {'notes.json':digest(raw),'change.patch':manifest['patch']}
+
+
+def preserve_delivery(folder,backup,originals):
+    # A rename can outlive a rolled-back transaction. Resume the same pair and
+    # verify each saved file before allowing either live path to be replaced.
+    require(backup.resolve()==backup,'projectPath')
+    for name in ('change.patch','notes.json'):
+        if name not in originals:
+            continue
+        expected=originals[name]
+        source=folder/name
+        saved=backup/name
+        require(saved.resolve()==saved and not saved.is_symlink(),'projectPath')
+        if not saved.exists():
+            require(source.is_file() and digest(source)==expected,
+                    name+' 原件已变化，请另存当前文件并恢复原件后重试交接')
+            backup.mkdir(mode=0o700,exist_ok=True)
+            source.rename(saved)
+        require(saved.is_file() and digest(saved)==expected,
+                name+' 备份已变化，请核对并恢复原备份后重试交接')
+
+
+class DeliveryBlocked(Refused):
+    """The candidate is intact, but this site could not publish the handoff."""
+
+
+def link_delivery(source,target):
+    try:
+        os.link(source,target)
+    except FileExistsError as exc:
+        raise DeliveryBlocked(target.name+' 写入时出现新文件，请核对后重试交接，原件会另存') from exc
+    except OSError as exc:
+        code=errno.errorcode.get(exc.errno,str(exc.errno))
+        raise DeliveryBlocked(f'handoffLink: {code} (errno {exc.errno}) · {target.parent.relative_to(ROOT)} · '
+                              '请检查交接目录的硬链接支持和写权限，修复后重试') from exc
+
+
+def check_delivery_directory(folder):
+    require(folder.resolve()==folder,'projectPath')
+    source=folder/uid('.probe')
+    target=folder/uid('.link')
+    try:
+        folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        source.touch(mode=0o600,exist_ok=False)
+        try:
+            link_delivery(source,target)
+            target.unlink()
+        finally:
+            source.unlink(missing_ok=True)
+    except OSError as exc:
+        code=errno.errorcode.get(exc.errno,str(exc.errno))
+        raise DeliveryBlocked(f'handoffDirectory: {code} · {folder.relative_to(ROOT)} · 请检查写权限后重试') from exc
+
+
+def publish_delivery_file(path,data):
+    # A previous attempt may have moved the original or written only the patch.
+    # Never replace a file that arrived after that attempt, even during publish.
+    staged=path.with_name(uid('.delivery'))
+    try:
+        save(staged,data)
+        if path.exists():
+            require(path.resolve()==path and path.is_file(),'projectPath')
+            if digest(path)==digest(staged):
+                return
+            saved=path.parent/uid('superseded')
+            saved.mkdir(mode=0o700)
+            path.rename(saved/path.name)
+        link_delivery(staged,path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def delivery_snapshot(folder):
+    require(folder.resolve()==folder,'projectPath')
+    files={}
+    for name in ('change.patch','notes.json'):
+        path=folder/name
+        require(path.resolve()==path and not path.is_symlink(),'projectPath')
+        if path.exists():
+            require(path.is_file(),'projectPath')
+            files[name]=digest(path)
+    return files
+
+
+def last_delivery(item,db):
+    records=rows("""SELECT details FROM audit_logs WHERE project=? AND task=? AND action='handoff.published'
+                    ORDER BY id DESC LIMIT 1""",item['project'],item['id'],db=db)
+    previous=json.loads(records[0]['details']) if records else {}
+    return previous if previous.get('revision')==item['head'] else {}
+
+
+def handoff(t,*,recheck=False,delivery_guard=None,nonce=None):
     # Serialize regeneration with review/verification commits and final registration.
     with transaction() as db:
         item=task(t,db)
+        retry=item['status']=='HANDOFF_BLOCKED'
+        if retry:
+            execution_guard(item,db)
+            check_dependencies(t,db)
+        if item['status']=='VERIFYING':
+            require(nonce,'请等待当前交接或恢复过期租约')
+        if nonce:
+            lease(db,t,nonce)
         report=gates(t,db=db,rebuild=True)
         if item['status']=='MERGE_BLOCKED':
             if recheck and report['result']!='PASS':
@@ -217,17 +348,81 @@ def handoff(t,*,recheck=False,delivery_guard=None):
             item=transition(db,t,'READY_FOR_HANDOFF','release','合并后复核通过，需补确认并重新登记')
         require(report['result']=='PASS',report.get('reason','门禁阻断'))
         folder=meta(item['project'])/'releases'/t/item['head']
-        require(folder.resolve()==folder,'projectPath')
         if delivery_guard:
             delivery_guard()
-        save(folder/'change.patch',git(location(item),'diff',item['base'],'HEAD')+chr(10))
-        save(folder/'notes.json',dict(report,goal=json.loads(item['contract'])['goal'],base=item['base'],patch=digest(folder/'change.patch')))
-        require(gates(t,db=db)['result']=='PASS','交付版本变化')
+        patch,notes=delivery(item,report)
+        current=delivery_snapshot(folder)
+        expected={'change.patch':notes['patch'],'notes.json':digest(file_text(notes).encode())}
+        if current!=expected:
+            check_delivery_directory(folder)
+        state=managed_state(item,db)
+        recovery=state.get('recovery')
+        previous=last_delivery(item,db)
+        if recovery and previous.get('recovery')!=recovery['previousEvidence']:
+            backup=folder/('recovery-'+digest(recovery['previousEvidence'])[:16])
+            preserve_delivery(folder,backup,recovery.get('originals',current))
+        elif (previous and previous['files']!=current) or (not previous and state.get('merged')):
+            # A direct handoff must not restore a damaged signed manifest and
+            # thereby make an old registration approval usable again.
+            if state.get('merged') and state['paths']['evidence']==report['evidence'] and (
+                    current.get('notes.json')!=state.get('notes') or current.get('change.patch')!=notes['patch']):
+                raise Refused('需通过同步重新验证交接工件')
+            preserve_delivery(folder,folder/uid('superseded'),current)
+        # After a rolled-back first publication, reuse every already complete
+        # file. The exclusive publisher preserves any different late arrival.
+        publish_delivery_file(folder/'change.patch',patch)
+        publish_delivery_file(folder/'notes.json',notes)
+        require(gates(t,db=db,rebuild=True)==report,'交付版本变化')
+        files=check_delivery(item,report)
+        published=dict(revision=item['head'],files=files,evidence=report['evidence'],
+                       recovery=recovery and recovery['previousEvidence'])
+        if published!=previous:
+            supersede_handoff(db,item)
+            audit(db,'release','handoff.published',item['project'],t,published)
+        if nonce or retry:
+            if nonce:
+                lease(db,t,nonce)
+            else:
+                execution_guard(item,db)
+            transition(db,t,'READY_FOR_HANDOFF','release','本地交付包已生成，未合并',str(folder))
         return str(folder)
 
 
+def committed_delivery(item,db):
+    t=item['id']
+    report=gates(t,db=db)
+    published=last_delivery(item,db)
+    require(report['result']=='PASS' and published.get('files')==report.get('delivery') and
+            published.get('evidence')==report['evidence'],'交接记录或工件已变化，请复核后重试')
+    return item
+
+
+def reconcile_run(item,nonce,exc):
+    # A commit may have succeeded even when the caller lost its receipt.
+    # Reopen SQLite before classifying the failure, and touch only this lease.
+    t=item['id']
+    with transaction() as db:
+        current=task(t,db)
+        if not rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
+            if current['status']=='READY_FOR_HANDOFF' and current['attempt']==item['attempt'] and current['head']==item['head']:
+                return committed_delivery(current,db)
+            return
+        evidence=accepted_evidence(db,current)
+        if evidence:
+            reason=str(exc)[:360]
+            if isinstance(exc,sqlite3.Error):
+                reason='交接事务未提交，请检查数据库后重试交接。'+reason
+            transition(db,t,'HANDOFF_BLOCKED','release',reason,evidence)
+        else:
+            fail(db,t,type(exc).__name__+' '+str(exc)[:300],actor='scheduler',pause='预算' in str(exc) or 'BUDGET' in str(exc))
+
+
 def run(t,night=False,cutoff=None):
-    item=claim(t,night=night,cutoff=cutoff)
+    if task(t)['status']=='HANDOFF_BLOCKED':
+        require(not night,'请在任务详情重试交接')
+        handoff(t)
+        return task(t)
+    item=claim(t,night=night,cutoff=cutoff,preflight=check_delivery_directory)
     if item['status']!='IN_PROGRESS':
         return item
     nonce=item['nonce']
@@ -236,7 +431,7 @@ def run(t,night=False,cutoff=None):
         while not stop.wait(15):
             try:
                 heartbeat(t,nonce)
-            except Refused:
+            except (Refused,sqlite3.Error):
                 return
     thread=threading.Thread(target=keepalive,daemon=True)
     thread.start()
@@ -250,18 +445,17 @@ def run(t,night=False,cutoff=None):
             else:
                 return fail(db,t,encode(verdict),actor='reviewer',pause=verdict['result']=='NEEDS_HUMAN')
         evidence=verify(item)
-        with transaction() as db:
-            lease(db,t,nonce)
-            if evidence['result']!='PASS' or verdict['result']!='PASS':
+        if evidence['result']!='PASS':
+            with transaction() as db:
+                lease(db,t,nonce)
                 return fail(db,t,'IMPLEMENTATION_ERROR '+evidence.get('error','审查未通过'),evidence['artifact_path'])
-        folder=handoff(t)
-        with transaction() as db:
-            lease(db,t,nonce)
-            return transition(db,t,'READY_FOR_HANDOFF','release','本地交付包已生成，未合并',folder)
+        handoff(t,nonce=nonce)
+        return task(t)
     except Exception as exc:
-        with transaction() as db:
-            if rows('SELECT task FROM task_locks WHERE task=? AND nonce=?',t,nonce,db=db):
-                fail(db,t,type(exc).__name__+' '+str(exc)[:300],actor='scheduler',pause='预算' in str(exc) or 'BUDGET' in str(exc))
+        stop.set()
+        committed=reconcile_run(item,nonce,exc)
+        if committed:
+            return committed
         raise
     finally:
         stop.set()

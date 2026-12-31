@@ -14,7 +14,7 @@ def portfolio(p=None):
     for info in selected:
         items=rows('SELECT id,status,updated,reason FROM tasks WHERE project=? ORDER BY updated DESC',info['id'])
         active=[x['id'] for x in items if x['status'] in ('IN_PROGRESS','CODE_REVIEW','VERIFYING')]
-        blocked=[x['id'] for x in items if x['status'] in ('BLOCKED','PAUSED','FAILED','AWAITING_APPROVAL','MERGE_BLOCKED')]
+        blocked=[x['id'] for x in items if x['status'] in ('BLOCKED','PAUSED','FAILED','AWAITING_APPROVAL','MERGE_BLOCKED','HANDOFF_BLOCKED')]
         result.append(dict(json.loads(info['metadata']),capabilities=available(info),status=info['status'],level=info['level'],active_tasks=active,blocked_tasks=blocked,
             last_activity=items[0]['updated'] if items else info['created'],milestone=next((x['reason'] for x in items if x['status']!='CANCELLED'),'N/A'),
             health='需处理' if blocked else '有任务记录' if items else 'N/A'))

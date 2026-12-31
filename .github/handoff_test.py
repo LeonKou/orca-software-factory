@@ -1,7 +1,10 @@
 """Exercise the deployed runtime with temporary Git remotes and no live provider or owner."""
+import errno
 import json
+import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +16,7 @@ def exercise(root, strategy):
     from adapters import bridge, orca_projects as host
     from core import config, git, meta, read, rows, save, task, transaction
     from library import operate as library
+    import decisions
     import lifecycle
     from lifecycle import operate
     from operations import control
@@ -34,6 +38,11 @@ def exercise(root, strategy):
                 resolved=1, expires=4102444800, conditions='' WHERE id=? AND status='PENDING'""",
                 (receipt['decision'],))
             assert changed.rowcount == 1
+
+    def decide(did):
+        with patch.object(decisions, 'terminal_context', return_value=dict(method='fixture')):
+            with patch('builtins.input', return_value='approve '+did), redirect_stdout(StringIO()):
+                return decisions.decide(did, 'approve', 30, '')['status']
 
     def act(operation, **extra):
         return operate(operation, dict(task=task_id, branch=branch, **extra))
@@ -116,6 +125,27 @@ def exercise(root, strategy):
         file.unlink()
 
     conflict(lambda: operate('refresh', dict(project=project, path=str(source))), clone, 'local.txt')
+    # A manual fast-forward cannot complete the interrupted import's intent.
+    original = git(clone, 'rev-parse', 'HEAD')
+    git(clone, 'merge', '--ff-only', base)
+    refused(lambda: operate('refresh', dict(project=project, path=str(source))), 'receipt mismatch')
+    git(clone, 'switch', '-qc', 'saved-manual')
+    git(clone, 'branch', '-f', 'trunk', original)
+    git(clone, 'switch', 'trunk')
+    advance = lifecycle.fast_forward
+    def interrupt_refresh(*args):
+        advance(*args)
+        raise InterruptedError('after Git commit')
+    with patch.object(lifecycle, 'fast_forward', interrupt_refresh):
+        try:
+            operate('refresh', dict(project=project, path=str(source)))
+        except InterruptedError:
+            assert git(clone, 'rev-parse', 'HEAD') == base
+        else:
+            raise AssertionError('Missing interruption')
+    refused(lambda: enqueue(contract), 'baselineChanged')
+    recovered = engine('import', project=project, path=str(source))['revision']
+    assert recovered['previous'] == original and recovered['base'] == base
     engine('import', project=project, path=str(source))
     assert enqueue(contract)['base'] == base
     def revision(version, body):
@@ -142,7 +172,61 @@ def exercise(root, strategy):
     bots = {role: dict(id=role) for role in config('agents.json')}
     save(bridge.BINDING, dict(platform='ade', cli='fixture', bots=bots))
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
-        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+        # A site capability failure must not count as a development attempt.
+        link = os.link
+        denied = errno.EOPNOTSUPP if strategy == 'merge' else errno.EPERM
+        name = 'change.patch' if strategy == 'merge' else 'notes.json'
+        def reject_link(src, dst):
+            if dst.name == name:
+                raise OSError(denied, os.strerror(denied))
+            return link(src, dst)
+        with patch.object(os, 'link', side_effect=OSError(denied, os.strerror(denied))):
+            refused(lambda: pipeline.run(task_id), 'handoffLink')
+        assert task(task_id)['attempt'] == 0 and not rows('SELECT id FROM agent_instances WHERE task=?', task_id)
+        with patch.object(os, 'link', reject_link):
+            for _ in range(2):
+                refused(lambda: pipeline.run(task_id), errno.errorcode[denied])
+                assert task(task_id)['status'] == 'HANDOFF_BLOCKED'
+                assert not rows('SELECT task FROM task_locks WHERE task=?', task_id)
+                assert pipeline.gates(task_id)['result'] == 'BLOCKED'
+        assert task(task_id)['attempt'] == 1
+        calls = rows('SELECT id FROM agent_instances WHERE task=?', task_id)
+        assert len(calls) == 2
+        evidence = live / rows('SELECT path FROM artifacts WHERE task=? AND kind=?', task_id, 'verification')[0]['path']
+        evidence.write_text('{}')
+        refused(lambda: pipeline.handoff(task_id), 'result')
+        subprocess.check_output([live/'ai-org', 'verify', task_id], text=True)
+        assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
+        assert rows('SELECT id FROM agent_instances WHERE task=?', task_id) == calls
+        assert len(rows('SELECT id FROM evidence WHERE task=?', task_id)) == 2
+        # A publication can roll back after both files reached disk. A new
+        # process must complete that same attempt without another model call.
+        delivery_task = 'CHECK-DB'
+        enqueue(dict(contract, id=delivery_task))
+        with transaction() as db:
+            db.execute("""CREATE TRIGGER reject_delivery BEFORE INSERT ON audit_logs
+                WHEN NEW.action='handoff.published' AND NEW.task='CHECK-DB'
+                BEGIN SELECT RAISE(ABORT,'journal unavailable'); END""")
+        try:
+            pipeline.run(delivery_task)
+        except sqlite3.IntegrityError as exc:
+            assert 'journal unavailable' in str(exc)
+        else:
+            raise AssertionError('Expected publication rollback')
+        blocked = task(delivery_task)
+        assert blocked['status'] == 'HANDOFF_BLOCKED' and blocked['attempt'] == 1
+        publications = "SELECT id FROM audit_logs WHERE action='handoff.published' AND task=?"
+        assert not rows(publications, delivery_task)
+        with transaction() as db:
+            db.execute('DROP TRIGGER reject_delivery')
+        for _ in range(2):
+            subprocess.check_output([live/'ai-org', 'handoff', delivery_task], text=True)
+        assert task(delivery_task)['head'] == blocked['head'] and pipeline.gates(delivery_task)['result'] == 'PASS'
+        assert len(rows(publications, delivery_task)) == 1
+        assert len(rows('SELECT id FROM agent_instances WHERE task=?', delivery_task)) == 2
+        with transaction() as db:
+            from scheduler.queueing import transition
+            transition(db, delivery_task, 'CANCELLED', 'portfolio', 'Fixture complete')
         item = task(task_id)
         head = item['head']
         notes = meta(project)/'releases'/task_id/head/'notes.json'
@@ -154,6 +238,22 @@ def exercise(root, strategy):
         refused(lambda: request_record(task_id), '门禁')
         pipeline.handoff(task_id)
         assert read(notes)['review'] == pipeline.gates(task_id)['review']
+        canonical = read(notes)
+        for key, value in [('task', 'CHECK-999'), ('result', 'FAIL'), ('checks', {'1': 'FAIL'}),
+                           ('goal', 'another goal'), ('rollback', 'wrong baseline'), ('scope', 'publish')]:
+            save(notes, dict(canonical, **{key: value}))
+            report = pipeline.gates(task_id)
+            assert report['result'] == report['checks']['9'] == 'BLOCKED'
+            refused(lambda: request_record(task_id), '门禁')
+            for file in ('change.patch', 'notes.json'):
+                try:
+                    engine('export', task=task_id, file=file)
+                except subprocess.CalledProcessError as error:
+                    assert '交接清单' in error.output
+                else:
+                    raise AssertionError('Exported invalid '+key)
+        save(notes, canonical)
+        assert json.loads(engine('export', task=task_id, file='notes.json')['text']) == canonical
 
     main = dict(id='main', instance='primary', path=str(source), branch='trunk', main=True,
                 children=[], active=False, occupied=False, comment='', archived=False)
@@ -205,7 +305,14 @@ def exercise(root, strategy):
     pending = act('sync')
     assert pending['operation'] == 'reconfirm' and act('sync') == pending
     assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
-    approve(pending)
+    # The approval terminal can be attached to either checkout. Occupancy
+    # still blocks execution until the host reports both worktrees idle.
+    occupied = main if strategy == 'merge' else trees[1]
+    occupied['occupied'] = True
+    assert decide(pending['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    assert git(source, 'rev-parse', 'HEAD') == git(clone, 'rev-parse', 'HEAD') == base
+    occupied['occupied'] = False
     record = meta(project)/'tasks'/(task_id+'.ade.json')
 
     def no_success():
@@ -252,6 +359,55 @@ def exercise(root, strategy):
     assert (source/'cli.py').read_bytes() == (work/'cli.py').read_bytes()
     no_success()
     git(source, 'restore', '--source='+base, '--staged', '--worktree', '--', 'cli.py')
+    # Both an ordinary restore and a CRLF add can produce the exact target tree.
+    # Exercise the gap after apply returns and the exit after the guard rejects.
+    def concurrent_stage(early, crlf):
+        events = []
+        original_run = subprocess.run
+        before = git(source, 'show-ref')
+        content = (work/'cli.py').read_bytes()
+        if crlf:
+            content = content.replace(bytes([10]), bytes([13, 10]))
+
+        def external():
+            if crlf:
+                (source/'cli.py').write_bytes(content)
+                git(source, 'add', '--', 'cli.py')
+            else:
+                git(source, 'restore', '--source='+head, '--staged', '--worktree', '--', 'cli.py')
+            events.append('external')
+
+        def intercept(command, *args, **kwargs):
+            result = original_run(command, *args, **kwargs)
+            if 'apply' in command and '--index' in command and str(source) in command:
+                events.append('apply')
+                if early:
+                    external()
+            return result
+
+        def reject_after_write(*args):
+            if events:
+                if not early:
+                    external()
+                raise ValueError('checksMissing')
+            return dict(proof)
+
+        with patch.object(subprocess, 'run', intercept), patch.object(host, 'reviews', reject_after_write):
+            refused(lambda: act('sync'), 'checksMissing')
+        assert events == ['apply', 'external']
+        assert (source/'cli.py').read_bytes() == content
+        assert git(source, 'write-tree') == git(work, 'rev-parse', head+'^{tree}')
+        assert git(source, 'show-ref') == before and git(source, 'rev-parse', 'HEAD') == base
+        assert json.loads(act('history')[0]['details'])['positions']['primary']['indexPending']
+        refused(lambda: act('sync'), 'dirtyTree')
+        no_success()
+        # The fixture owner has inspected and saved the staged work.
+        git(source, 'restore', '--source='+base, '--staged', '--worktree', '--', 'cli.py')
+
+    git(source, 'config', 'core.autocrlf', 'input')
+    for early in (True, False):
+        for crlf in (True, False):
+            concurrent_stage(early, crlf)
     conflict(lambda: act('sync'), source, 'cli.py')
     no_success()
     # Switch to another branch pointing at the exact same object after fetch.
@@ -278,10 +434,13 @@ def exercise(root, strategy):
     original_patch = artifact.read_bytes()
     previous_evidence = read(notes)['evidence']
 
+    damaged = {path: path.read_bytes()[:10] for path in (artifact, notes)}
+
     def lose_patch(target, revision):
         advance(target, revision)
         if target.path == clone:
-            artifact.unlink()
+            for path, fragment in damaged.items():
+                path.write_bytes(fragment)
 
     with patch.object(lifecycle, 'fast_forward', lose_patch):
         refused(lambda: act('sync'), 'staleReview')
@@ -289,8 +448,46 @@ def exercise(root, strategy):
     no_success()
     with patch.object(host, 'reviews', side_effect=ValueError('checksMissing')):
         refused(lambda: act('sync'), 'checksMissing')
-    assert not artifact.exists()
+    assert all(path.read_bytes() == fragment for path, fragment in damaged.items())
+    # The recovery intent must survive a new process and a different entry point.
+    if strategy == 'merge':
+        with patch.object(pipeline, 'verify_code', return_value=dict(result='FAIL', exit_code=1)):
+            refused(lambda: act('sync'), 'staleReview')
+        assert task(task_id)['status'] == 'MERGE_BLOCKED'
+        result = subprocess.check_output([live/'ai-org', 'verify', task_id], text=True)
+        assert json.loads(result)['result'] == 'PASS'
+    else:
+        with patch.object(pipeline, 'handoff', side_effect=ValueError('interrupted')):
+            refused(lambda: act('sync'), 'interrupted')
+        rename = Path.rename
+        def stop_between_files(path, target):
+            if path == notes:
+                raise ValueError('second rename')
+            return rename(path, target)
+        with patch.object(Path, 'rename', stop_between_files):
+            refused(lambda: pipeline.handoff(task_id), 'second rename')
+        assert not artifact.exists() and notes.read_bytes() == damaged[notes]
+        artifact.write_bytes(b'late owner sample 02')
+        publish = pipeline.publish_delivery_file
+        def stop_second_write(path, data):
+            if path == notes:
+                raise ValueError('second write')
+            publish(path, data)
+        with patch.object(pipeline, 'publish_delivery_file', stop_second_write):
+            refused(lambda: pipeline.handoff(task_id), 'second write')
+        assert artifact.read_bytes() == original_patch and not notes.exists()
+        notes.write_bytes(b'late owner notes')
+        subprocess.check_output([live/'ai-org', 'handoff', task_id], text=True)
+        for path, expected in [(artifact, b'late owner sample 02'), (notes, b'late owner notes')]:
+            assert any(p.read_bytes() == expected for p in path.parent.glob('superseded-*/'+path.name))
+    no_success()
     renewed = act('sync')
+    copies = list(notes.parent.glob('recovery-*'))
+    assert len(copies) == 1
+    assert all((copies[0]/path.name).read_bytes() == fragment for path, fragment in damaged.items())
+    pipeline.handoff(task_id)
+    assert list(notes.parent.glob('recovery-*')) == copies
+    assert all((copies[0]/path.name).read_bytes() == fragment for path, fragment in damaged.items())
     assert renewed['operation'] == 'reconfirm' and renewed == act('sync')
     assert artifact.read_bytes() == original_patch and read(notes)['evidence'] != previous_evidence
     refused(lambda: request_record(task_id), 'mergeMissing')
@@ -326,6 +523,31 @@ def exercise(root, strategy):
     synced = act('sync')
     assert synced['recordApproval'] == committed and read(record)['synced'] == commit
     assert len(rows("SELECT id FROM audit_logs WHERE action='ade.sync'")) == 1
+    obsolete = synced['recordApproval']['decision']
+    item = task(task_id)
+    cached = live/'decision-center/pending'/(obsolete+'.json')
+    assert cached.is_file()
+    with transaction() as db:
+        db.execute("UPDATE decisions SET status='DEFERRED' WHERE id=?", (obsolete,))
+    assert pipeline.verify(item)['result'] == 'PASS'
+    assert not cached.exists()
+    assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
+    old = act('sync')['decision']
+    assert act('sync')['decision'] == old
+    assert pipeline.verify(item)['result'] == 'PASS'
+    assert rows('SELECT status FROM decisions WHERE id=?', old)[0]['status'] == 'SUPERSEDED'
+    assert not (cached.parent/(old+'.json')).exists()
+    refused(lambda: decide(old), '决策已处理')
+    renewed = act('sync')
+    proof['checks'].append(999)
+    refused(lambda: decide(renewed['decision']), 'staleReview')
+    proof['checks'].pop()
+    occupied['occupied'] = True
+    assert decide(renewed['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    occupied['occupied'] = False
+    synced = act('sync')
+    assert synced['recordApproval']['decision'] != obsolete
     approve(synced['recordApproval'])
     with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
         findings.append(dict(severity='P1', location='cli.py:1', reason='review again'))
@@ -344,16 +566,105 @@ def exercise(root, strategy):
     approve(act('sync'))
     current = act('sync')['recordApproval']
     assert current['digest'] != synced['recordApproval']['digest']
-    approve(current)
+    original_id = trees[1]['id']
+    trees[1]['id'] = 'reassigned'
+    refused(lambda: decide(current['decision']), 'registryConflict')
+    trees[1]['id'] = original_id
+    # A historical merged PR alone cannot authorize a withdrawn merge.
+    def during_tip(call, field, value, reason, hit=1):
+        before = trees[-1][field]
+        replies = []
+        def changed(repo, path):
+            reply = remote(repo, path)
+            if path.endswith('/trunk'):
+                replies.append(path)
+                if len(replies) == hit:
+                    trees[-1][field] = value
+            return reply
+        with patch.object(host, 'github', changed):
+            refused(call, reason)
+        assert len(replies) == hit and trees[-1][field] == value
+        trees[-1][field] = before
+
+    during_tip(lambda: decide(current['decision']), 'comment', 'another owner', 'registryConflict')
+    git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
+    refused(lambda: decide(current['decision']), 'baselineChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', commit, base)
+    assert decide(current['decision']) == 'APPROVED'
+    for field, value, reason in [('instance', 'replacement', 'registryConflict'),
+                                 ('occupied', True, 'treeBusy'), ('children', ['dependent'], 'treeBusy')]:
+        during_tip(lambda: record_merge(task_id, commit), field, value, reason)
+        assert not rows("SELECT id FROM task_events WHERE status='DONE' AND task=?", task_id)
+    with patch.object(host, 'default_branch', return_value='stable'):
+        refused(lambda: record_merge(task_id, commit), 'upstreamChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', base, commit)
+    refused(lambda: record_merge(task_id, commit), 'baselineChanged')
+    git(bare, 'update-ref', 'refs/heads/trunk', commit, base)
+    assert task(task_id)['status'] == 'READY_FOR_HANDOFF'
+    trees[1]['id'] = 'reassigned'
+    refused(lambda: record_merge(task_id, commit), 'registryConflict')
+    trees[1]['id'] = original_id
+
+    def late_change(change, reason):
+        queried = []
+        def worktrees(repo):
+            queried.append(repo)
+            if len(queried) == 3:
+                change()
+            return trees
+        with patch.object(host, 'worktrees', worktrees):
+            refused(lambda: record_merge(task_id, commit), reason)
+        assert len(queried) == 3 and task(task_id)['status'] == 'READY_FOR_HANDOFF'
+        assert not rows("SELECT id FROM task_events WHERE status='DONE' AND task=?", task_id)
+
+    for path in (artifact, notes, live/read(notes)['review'], live/read(notes)['evidence']):
+        raw = path.read_bytes()
+        late_change(lambda: path.write_bytes(b'{}'), '门禁')
+        assert path.read_bytes() == b'{}'
+        path.write_bytes(raw)
+    late_change(lambda: git(clone, 'switch', '-qc', 'unrelated', base), '目标分支')
+    assert git(clone, 'branch', '--show-current') == 'unrelated'
+    git(clone, 'switch', 'trunk')
+    late_change(lambda: git(source, 'switch', '-qc', 'external', commit), 'upstreamChanged')
+    assert git(source, 'branch', '--show-current') == 'external'
+    git(source, 'switch', 'trunk')
     assert record_merge(task_id, commit)['status'] == 'DONE'
+    # Simulate a stale legacy pending row that predates transactional expiry.
+    with transaction() as db:
+        db.execute("UPDATE decisions SET status='PENDING' WHERE id=?", (obsolete,))
+    with patch.object(decisions, 'terminal_context', return_value=dict(method='fixture')):
+        with patch('builtins.input', return_value='approve '+obsolete), redirect_stdout(StringIO()):
+            refused(lambda: decisions.decide(obsolete, 'approve', 30, ''), 'staleReview')
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert rows('SELECT status FROM decisions WHERE id=?', obsolete)[0]['status'] == 'SUPERSEDED'
+    refused(lambda: decide(old), '决策已处理')
+    proof['checks'].append(1001)
+    after_done = act('sync')
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert act('sync') == after_done
+    occupied['occupied'] = True
+    assert decide(after_done['decision']) == 'APPROVED'
+    refused(lambda: act('sync'), 'treeBusy')
+    occupied['occupied'] = False
+    assert act('sync')['checks'] == proof
     git(source, 'commit', '--allow-empty', '-qm', 'Later')
     git(source, 'push', 'origin', 'trunk')
     assert act('sync')['synced'] == git(source, 'rev-parse', 'HEAD')
     approve(act('archive'))
+    during_tip(lambda: act('archive'), 'occupied', True, 'treeBusy', hit=4)
+    assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.archive'", task_id)
     assert act('archive')['archived']
 
     # A separate ready task may be superseded only after rechecking the PR.
     engine('import', project=project, path=str(source))
+    refreshed = act('sync')
+    assert refreshed['archived'] and refreshed['managedRevision'] == git(source, 'rev-parse', 'HEAD')
+    assert act('archive') == refreshed
+    proof['checks'].append(1002)
+    assert decide(act('sync')['decision']) == 'APPROVED'
+    assert act('sync')['checks'] == proof
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    assert len(rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)) == 1
     task_id = 'CHECK-004'
     branch = 'feature/replacement'
     work = root/'replacement'
@@ -410,6 +721,80 @@ def exercise(root, strategy):
     engine('import', project=project, path=str(source))
     assert enqueue(dict(contract, id='CHECK-006'))['base'] == git(source, 'rev-parse', 'HEAD')
     assert not rows("SELECT id FROM decisions WHERE task='CHECK-006'")
+
+    task_id, branch, work = 'CHECK-006', 'feature/cleanup', root/'cleanup'
+    with patch.object(bridge, 'run', model), patch.object(bridge, 'probe'):
+        assert pipeline.run(task_id)['status'] == 'READY_FOR_HANDOFF'
+    act('create')
+    act('prepare')
+    git(work, 'push', '-u', 'origin', branch)
+    head, base = task(task_id)['head'], task(task_id)['base']
+    proof.update(head=head, base=base, merge=None)
+    act('submit')
+    act('review', pr=7)
+    approve(act('merge'))
+    act('merge')
+    parents = ['-p', base] if strategy == 'squash' else ['-p', base, '-p', head]
+    commit = git(work, 'commit-tree', head+'^{tree}', *parents, '-m', 'Merged')
+    git(work, 'push', 'origin', commit+':trunk')
+    proof['merge'] = commit
+    approve(act('sync')['recordApproval'])
+    def hidden_edit(flag, operation):
+        tracked = work/'cli.py'
+        original = tracked.read_bytes()
+        index = Path(git(work, 'rev-parse', '--absolute-git-dir'))/'index'
+        git(work, 'update-index', '--'+flag, 'cli.py')
+        tracked.write_bytes(original + b'# local edit\r\n')
+        before = index.read_bytes(), tracked.read_bytes()
+        assert not git(work, '--no-optional-locks', 'status', '--porcelain')
+        refused(operation, 'cli.py')
+        assert before == (index.read_bytes(), tracked.read_bytes())
+        tracked.write_bytes(original)
+        git(work, 'update-index', '--no-'+flag, 'cli.py')
+
+    for flag in ('assume-unchanged', 'skip-worktree'):
+        hidden_edit(flag, lambda: record_merge(task_id, commit))
+        assert not rows("SELECT id FROM task_events WHERE task=? AND status='DONE'", task_id)
+    assert record_merge(task_id, commit)['status'] == 'DONE'
+    approve(act('archive'))
+    act('archive')
+    token = act('preview')['preview']
+    def remove():
+        return act('remove', preview=token)
+    local = remove()
+    other = act('remote-delete', preview=token)['decision']
+    if strategy == 'squash':
+        with transaction() as db:
+            db.execute("UPDATE decisions SET status='DEFERRED' WHERE id=?", (other,))
+    assert decide(local['decision']) == 'APPROVED'
+    calls = []
+    def remove_tree(*args):
+        calls.append(args)
+        assert args == ('worktree', 'rm', '--worktree', 'identity:wt2:local:instance-cleanup')
+        git(source, 'worktree', 'remove', str(work))
+        trees.pop()
+        if strategy == 'squash':
+            raise InterruptedError('lost reply')
+        return dict(branchDeleted=False)
+    with patch.object(host, 'supports_keep_branch', return_value=True), patch.object(host, 'orca', remove_tree):
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            hidden_edit(flag, lambda: act('preview'))
+            hidden_edit(flag, remove)
+            assert not calls and not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
+        for key, value, reason in [('comment', 'another claim', 'registryConflict'), ('children', ['child'], 'treeBusy'),
+                                   ('instance', 'replacement', 'registryConflict'), ('occupied', True, 'treeBusy')]:
+            during_tip(remove, key, value, reason, hit=4)
+            assert not calls and work.exists()
+            assert not rows("SELECT id FROM audit_logs WHERE task=? AND action='ade.remove-intent'", task_id)
+        try:
+            remove()
+        except InterruptedError:
+            assert strategy == 'squash'
+        assert remove()['removed'] and len(calls) == 1
+    assert git(source, 'rev-parse', branch) == git(bare, 'rev-parse', branch) == head
+    assert rows('SELECT status FROM decisions WHERE id=?', other)[0]['status'] == 'SUPERSEDED'
+    assert not (live/'decision-center/pending'/(other+'.json')).exists()
+    refused(lambda: decide(other), '决策已处理')
 
 
 def engine(action, **kwargs):
