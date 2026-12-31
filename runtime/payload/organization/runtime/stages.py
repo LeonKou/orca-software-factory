@@ -79,7 +79,13 @@ def describe(db, t):
     frozen = locked(db, item)
     root = task(frozen['delivery'], db) if frozen else rework.root_task(db, item)
     import meter
-    return dict(usage=meter.journal(db,root['project'],root['id']), stalled=meter.stalled(db,root),
+    comment=None
+    if root['status']=='READY_FOR_HANDOFF':
+        from lifecycle import review_comment
+        from orchestrator.pipeline import gates
+        if gates(root['id'],db=db)['result']=='PASS':
+            comment=review_comment(root,db)
+    return dict(review_comment=comment,usage=meter.journal(db,root['project'],root['id']), stalled=meter.stalled(db,root),
                 task=t, delivery=root['id'], plan=locked(db, root), status=root['status'],
                 stage=current(root), version=root['version'], reason=root['reason'], deadline=root['deadline'],
                 backlog=rework.records(db, root, 'delivery.backlog'),

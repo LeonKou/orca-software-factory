@@ -177,7 +177,7 @@ def unmerged_pulls(repo,branch,default,head):
     return matches
 
 
-def reviews(repo,number,branch,default,head):
+def reviews(repo,number,branch,default,head,required=(),comment=None):
     path='/pulls/'+str(number)
     pr=pull_request(repo,number,branch,default,head)
     require(pr['merged'] or (pr['state']=='open' and not pr['draft']),'staleReview')
@@ -196,6 +196,16 @@ def reviews(repo,number,branch,default,head):
     require(runs['check_runs'] or statuses['statuses'],'checksMissing')
     require(all(r['head_sha']==head and r['conclusion']=='success' for r in runs['check_runs']) and
             all(s['state']=='success' for s in statuses['statuses']),'checksMissing')
+    names={r.get('name') for r in runs['check_runs']} | {s.get('context') for s in statuses['statuses']}
+    require(set(required)<=names,'checksMissing')
+    if repo.lower()=='leonkou/orca-software-factory':
+        require(any(r.get('name')=='factory-delivery' and r.get('app',{}).get('slug')=='github-actions'
+                    for r in runs['check_runs']),'checksMissing')
+    if comment and not valid:
+        pages=command('gh','api','--hostname','github.com','--paginate','--slurp',
+                      'repos/'+repo+'/issues/'+str(number)+'/comments?per_page=100')
+        require(any(c['user']['login']==pr['user']['login'] and comment in c['body'].splitlines()
+                    for page in pages for c in page),'reviewCommentMissing')
     return dict(pr=number,url=pr['html_url'],reviewers=sorted(valid),
                 reviewIds=sorted(votes[name]['id'] for name in valid),checks=sorted(r['id'] for r in runs['check_runs']),
                 statuses=sorted(s['id'] for s in statuses['statuses']),base=pr['base']['sha'],head=head,

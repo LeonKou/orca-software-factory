@@ -64,8 +64,8 @@ def scope(item,merged=None):
                 git(repo,'show','-s','--format=%P',head).split()==observed['parents'] and
                 git(repo,'rev-parse',head+'^{tree}')==observed['tree']==git(workspace,'rev-parse','HEAD^{tree}'),'mergeMissing')
         merged=head
-    require(head==(merged or item['base']) and not git(repo,'status','--porcelain'),'项目基线变化')
-    require(not git(workspace,'status','--porcelain','--ignored'),'工作区包含未验证修改')
+    require(head==(merged or item['base']) and not git(repo,'--no-optional-locks','status','--porcelain'),'项目基线变化')
+    require(not git(workspace,'--no-optional-locks','status','--porcelain','--ignored'),'工作区包含未验证修改')
     require(git(workspace,'diff','--name-only',item['base'],item['head']).splitlines()==c['allowed_paths'],'变更越界或为空')
     added,removed,_ = git(workspace,'diff','--numstat',item['base'],item['head']).split(chr(9))
     require(int(added)+int(removed)<=c['budget']['max_changed_lines'] and int(removed)<=250,'BUDGET_EXCEEDED 行数或删除量')
@@ -73,6 +73,14 @@ def scope(item,merged=None):
     require(path.is_file() and path.stat().st_size<=70000,'变更文件无效')
     require(path.read_bytes()==committed_source(item),'工作区与提交源码不符')
     return path
+
+
+def candidate_text(receipt):
+    code = receipt['result'].strip()
+    if code.startswith(chr(96)*3):
+        require(chr(10) in code,'无效源码')
+        code=code.split(chr(10),1)[1].rsplit(chr(96)*3,1)[0]
+    return code.rstrip()+chr(10)
 
 
 def build(item):
@@ -93,12 +101,10 @@ def build(item):
         packet['base']=committed_source(previous).decode()
     language='离线自包含 HTML（内联 CSS 和 JavaScript，禁外部资源）' if c['verification_profile']==web.PROFILE else 'Python 3.9 标准库'
     result = invoke('builder',p,'交付完整 '+language+' 单文件源码，直接输出源码，勿使用 Markdown 或说明。遵守合同与预算，清晰可读，避免行尾空白。',packet,t,user_goal=packet['contract']['goal'])
-    code = result['result'].strip()
-    if code.startswith(chr(96)*3):
-        code=code.split(chr(10),1)[1].rsplit(chr(96)*3,1)[0]
+    code = candidate_text(result)
     with transaction() as db:
         lease(db,t,item['nonce'])
-        save(target,code.rstrip()+chr(10))
+        save(target,code)
         git(workspace,'add','--',c['allowed_paths'][0])
         git(workspace,'commit','-qm',t+' local candidate')
         lease(db,t,item['nonce'])
@@ -225,7 +231,25 @@ def verify(item,explore=False,*,delivery_guard=None,nonce=None):
     return dict(id=eid,**result)
 
 
-def gates(t,merged=None,db=None,*,rebuild=False):
+def read_receipt(db,item,instance,role,path,thread,frozen):
+    expected=meta(item['project'])/'reports'/(instance+'.json')
+    require(expected==ROOT/path and expected.resolve()==expected and expected.is_file() and
+            expected.stat().st_nlink==1,'实例工件路径不符')
+    row=one('SELECT digest FROM artifacts WHERE path=? AND project=? AND task=? AND kind=?',
+            path,item['project'],item['id'],role,db=db)
+    raw=expected.read_bytes()
+    require(digest(raw)==row['digest'],'实例工件变化')
+    receipt=json.loads(raw,object_pairs_hook=unique_fields)
+    require(isinstance(thread,str) and thread.strip() and receipt['instance']==instance and
+            receipt['thread']==thread and receipt['role']==role,'实例上下文不符')
+    if frozen:
+        require(receipt['task']==item['id'] and receipt['project']==item['project'] and
+                receipt['base']==item['base'] and receipt['attempt']==item['attempt'] and
+                receipt['contract']==frozen['contract'],'实例合同不符')
+    return receipt
+
+
+def gates(t,merged=None,db=None,*,rebuild=False,deployment=False):
     item=task(t,db)
     c=json.loads(item['contract'])
     checks={str(i):'BLOCKED' for i in range(1,10)}
@@ -238,15 +262,20 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         checks['2']=checks['3']='PASS'
         key=(t,item['attempt'],item['head'])
         r=one('SELECT r.*,a.thread,a.role,a.state,a.result AS path,a.project AS owner_project,a.task AS owner_task FROM reviews r JOIN agent_instances a ON r.instance=a.id WHERE r.task=? AND r.attempt=? AND r.revision=? ORDER BY r.at DESC,r.rowid DESC LIMIT 1',*key,db=db)
-        builder=one("SELECT thread,project FROM agent_instances WHERE task=? AND role='builder' AND state='DONE' ORDER BY ended DESC LIMIT 1",t,db=db)
+        builder=one("""SELECT i.* FROM agent_instances i JOIN audit_logs a ON
+            i.id=json_extract(a.details,'$.instance') AND a.task=i.task AND a.project=i.project
+            WHERE a.actor='builder' AND a.action='candidate' AND i.task=? AND i.role='builder'
+            AND i.state='DONE' AND json_extract(a.details,'$.revision')=? ORDER BY a.id DESC LIMIT 1""",
+            t,item['head'],db=db)
         require(builder['project']==item['project'] and r['owner_task']==t and r['owner_project']==item['project'],'审查实例归属不符')
         require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
         require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
-        raw=(ROOT/r['path']).read_bytes()
-        require(digest(raw)==one("SELECT digest FROM artifacts WHERE path=? AND project=? AND task=? AND kind='reviewer'",r['path'],item['project'],t,db=db)['digest'],'审查工件变化')
-        receipt=json.loads(raw)
-        require(receipt['instance']==r['instance'] and receipt['thread']==r['thread'] and
-                receipt['role']=='reviewer','审查输入或实例不符')
+        require(builder['id']!=r['instance'] and builder['ended']<=r['at'],'独审实例或时间不符')
+        built=read_receipt(db,item,builder['id'],'builder',builder['result'],builder['thread'],frozen)
+        require(candidate_text(built).encode()==committed_source(item),'开发工件与候选不符')
+        receipt=read_receipt(db,item,r['instance'],'reviewer',r['path'],r['thread'],frozen)
+        verdict=structured(receipt)
+        require(verdict['result']=='PASS' and verdict['findings']==json.loads(r['findings']),'审查结论不符')
         legacy=item['status']=='HANDOFF_BLOCKED' and 'source' not in receipt and 'revision' not in receipt
         if not legacy:
             require(receipt.get('source')==digest(committed_source(item)) and
@@ -254,7 +283,10 @@ def gates(t,merged=None,db=None,*,rebuild=False):
             checks['5']='PASS'
         ev=one('SELECT e.*,a.path,a.digest,a.task AS artifact_task,a.project AS artifact_project,a.kind FROM evidence e JOIN artifacts a ON a.id=e.artifact WHERE e.task=? AND e.attempt=? AND e.revision=? ORDER BY e.at DESC,e.rowid DESC LIMIT 1',*key,db=db)
         require(ev['artifact_task']==t and ev['artifact_project']==item['project'] and ev['kind']=='verification','验收工件归属不符')
-        data=read(ROOT/ev['path'])
+        proof_path=meta(item['project'])/'evidence'/(ev['id']+'.json')
+        require(proof_path==ROOT/ev['path'] and proof_path.resolve()==proof_path and proof_path.is_file() and
+                proof_path.stat().st_nlink==1 and ev['profile']==c['verification_profile'],'验收工件路径不符')
+        data=json.loads(proof_path.read_bytes(),object_pairs_hook=unique_fields)
         recovery=managed_state(item,db).get('recovery')
         if recovery:
             require(ev['id']!=recovery['previousEvidence'],'verificationRequired')
@@ -274,16 +306,20 @@ def gates(t,merged=None,db=None,*,rebuild=False):
         require(checks_needed<=set(data['assertions']) and data['actions'],'关键断言缺失')
         checks['4']=checks['6']=checks['7']='PASS'
         require(approved(db,item),'未授权')
+        require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and
+                project(item['project'],db)['status']=='ACTIVE','停止派发或项目暂停')
+        check_dependencies(t,db)
         checks['8']='PASS'
         if legacy:
             report.update(legacyReview=True,reason='旧审查缺少源码绑定，请重新独审')
             return report
         require(item['status'] in ('VERIFYING','READY_FOR_HANDOFF') or
+                (deployment and item['status']=='DONE') or
                 (rebuild and item['status'] in ('MERGE_BLOCKED','HANDOFF_BLOCKED')),'禁止交付当前状态')
         report.update(code=str(path.relative_to(ROOT)),review=r['path'],evidence=ev['path'],rollback='弃用独立候选分支，保留基线 '+item['base'],scope='仅本地，禁止合并和发布')
         checks['9']='PASS'
         report['result']='PASS'
-        if item['status']=='READY_FOR_HANDOFF' and not rebuild:
+        if (item['status']=='READY_FOR_HANDOFF' or deployment) and not rebuild:
             if recovery:
                 require(last_delivery(item,db).get('recovery')==recovery['previousEvidence'],'交接保全尚未完成')
             report['delivery']=check_delivery(item,report)

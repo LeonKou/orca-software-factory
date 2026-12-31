@@ -32,6 +32,10 @@ def root_task(db, item):
             break
         if other['status'] == 'CANCELLED' and not other['attempt']:
             continue
+        # A registered merge or an owner-approved withdrawal closes that delivery.
+        if other['base'] != item['base'] and (other['status']=='DONE' or (
+                other['status']=='CANCELLED' and records(db,other,'ade.withdraw'))):
+            continue
         previous = json.loads(other['contract'])
         if not previous.get('delivery_task') and criteria(previous) == target:
             return root_task(db, other)

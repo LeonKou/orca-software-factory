@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'bb1c6362bf95126520b3d95f4d6cc9c8f651f344a42f2ebb33047b718e4a1a23'
-INDEX = 'bde21d2d30b23282dbe4f661c9045c0b718d9d8c784d805d1b2320932e14b49b'
+MANIFEST = 'a014e6609d4dab67d7b7892804a0f6c9cc0d9a61e63e847f4a56f374875b959d'
+INDEX = 'e7c2295138c0a84f42a45ad7731d4b3f3070be8fc0ed97a50fcac7d2837b6362'
 DEPLOY = '0163df477c67e9de81f2ad23ef6ce03dfba9fb68d7503ea6606eaca0bf8f4af9'
 PUBLIC_PREVIOUS = {'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
              '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
@@ -551,7 +551,8 @@ def main():
     try:
         return operate(root)
     finally:
-        if ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
+        readonly=ACTION in ('stage','gate') or (ACTION=='ade' and REQUEST.get('name')=='review')
+        if not readonly and ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
             cli(root,'dashboard')
 
 

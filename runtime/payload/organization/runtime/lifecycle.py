@@ -86,6 +86,24 @@ def reconfirmation_scope(item,state,proof,files,result,position=None):
     return scope
 
 
+def review_comment(item,db=None):
+    row=rows("""SELECT r.instance,a.digest FROM reviews r JOIN agent_instances i ON i.id=r.instance
+        JOIN artifacts a ON a.path=i.result AND a.kind='reviewer' AND a.task=r.task AND a.project=i.project
+        WHERE r.task=? AND r.attempt=? AND r.revision=? AND i.project=? AND r.result='PASS'
+        ORDER BY r.at DESC,r.rowid DESC LIMIT 1""",item['id'],item['attempt'],item['head'],item['project'],db=db)
+    require(row,'staleReview')
+    return 'Factory review PASS '+ ' '.join([item['project'],item['id'],item['base'],item['head'],
+                                             row[0]['instance'],row[0]['digest']])
+
+
+def hosted(item,state,number,db=None):
+    import stages
+    frozen=stages.locked(db,item)
+    checks=frozen['checks'] if frozen else []
+    comment=review_comment(item,db) if frozen else None
+    return host.reviews(state['repository'],number,state['branch'],state['default'],item['head'],checks,comment)
+
+
 def current_reconfirmation(item,db,request_scope):
     require(item['status'] in ('READY_FOR_HANDOFF','DONE'),'staleReview')
     state=managed_state(item,db)
@@ -98,7 +116,7 @@ def current_reconfirmation(item,db,request_scope):
     require(host.default_branch(root,state['repository'])==state['default'],'registryConflict')
     primary=git(root,'rev-parse','HEAD')
     tip,_=remote(state['repository'],state['default'])
-    proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
+    proof=hosted(item,state,state['pr'],db)
     require(proof['head']==item['head'] and proof['pr']==state['pr'],'staleReview')
     result=merged(root,state,proof,tip)
     observed=state.get('merged') or state.get('recovery',{}).get('merge')
@@ -340,7 +358,7 @@ def verify_upstream(state,tip):
 
 
 def confirm_proof(state,proof,tip):
-    current=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],state['candidate'])
+    current=hosted(task(state['task']),state,state['pr'])
     keys=('pr','head','base','merge','reviewers','reviewIds','checks','statuses')
     require(all(current[k]==proof[k] for k in keys),'staleReview')
     verify_upstream(state,tip)
@@ -930,14 +948,15 @@ def manage(op,params):
     require(record.resolve()==record,'projectPath')
     state=managed_state(item)
     require(state or not record.exists(),'registryConflict')
-    if state:
+    if state and op!='review':
         try:
             cached=read(record)
         except (FileNotFoundError,json.JSONDecodeError):
             cached=None
         if cached!=state:
             save(record,clean(state))
-    reconcile_pending(item['project'],t)
+    if op!='review':
+        reconcile_pending(item['project'],t)
     if state.get('localOnly'):
         require(op=='withdraw' and state.get('released') and state['task']==t and state['path']==str(root),'treeMissing')
         return state
@@ -1040,7 +1059,7 @@ def manage(op,params):
                 state.get('notes',files['notes'])==files['notes'],'staleReview')
     number=params.get('pr') or state.get('pr')
     require(type(number)==int and number>0 and state.get('pr',number)==number,'staleReview')
-    proof=deepcopy(host.reviews(repo,number,branch,default,head))
+    proof=deepcopy(hosted(item,state,number))
     require(proof['pr']==number and proof['head']==head,'staleReview')
     state.update(pr=number)
     if op in ('review','merge'):
@@ -1055,6 +1074,7 @@ def manage(op,params):
             return pending
         confirm_proof(state,proof,tip)
         require(files==artifacts(item,gates(t)),'staleReview')
+        require(approved_handoff(item,dict(state,handoff=receipt),scope,active=True),'staleReview')
         state.update(files,checks=proof,handoff=receipt,original=receipt)
         checkpoint(item,record,state,'handoff')
         return dict(ownerAction=proof['url'],head=head,base=tip,remoteWrite=False)

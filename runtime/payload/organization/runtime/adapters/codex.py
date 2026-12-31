@@ -175,4 +175,8 @@ def structured(response):
     text=response['result'].strip()
     if text.startswith(chr(96)*3):
         text=text.split('\n',1)[1].rsplit(chr(96)*3,1)[0]
-    return json.loads(text)
+    def unique(pairs):
+        result=dict(pairs)
+        require(len(result)==len(pairs),'审查结果含重复字段')
+        return result
+    return json.loads(text,object_pairs_hook=unique)

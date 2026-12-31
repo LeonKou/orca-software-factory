@@ -24,7 +24,7 @@ def phase(status):
 def binding(item,report,db,state):
     """Build the registration scope from local facts only, after host queries."""
     t=item['id']
-    require(item['status']=='READY_FOR_HANDOFF' and report['result']=='PASS' and
+    require(item['status'] in ('READY_FOR_HANDOFF','DONE') and report['result']=='PASS' and
             report['task']==t and report['revision']==item['head'],'需通过当前候选的内部审查与交接门禁')
     repo=project(item['project'],db)['root']
     ref=git(repo,'symbolic-ref','HEAD')
@@ -67,8 +67,7 @@ def git_proof(repo,item,commit,state):
 
 
 def registration(item,db,commit=None):
-    from adapters import orca_projects as host
-    from lifecycle import checks_changed, final_targets, target_identity, verify_merge_base, verify_upstream
+    from lifecycle import hosted, checks_changed, final_targets, target_identity, verify_merge_base, verify_upstream
     state=managed_state(item,db)
     repo=project(item['project'],db)['root']
     head=git(repo,'rev-parse','HEAD')
@@ -82,7 +81,7 @@ def registration(item,db,commit=None):
             require(not any(tree['occupied'] for tree in observed),'treeBusy')
         require(git(repo,'symbolic-ref','HEAD')=='refs/heads/'+state['default'] and
                 git(repo,'rev-parse','HEAD')==state['merged']['commit'],'upstreamChanged')
-        proof=host.reviews(state['repository'],state['pr'],state['branch'],state['default'],item['head'])
+        proof=hosted(item,state,state['pr'],db)
         verify_upstream(state,state['synced'])
         require(proof['merge']==head,'mergeMissing')
         require(proof['base']==state['checks']['base'] and not checks_changed(state,proof),'staleReview')
@@ -95,12 +94,36 @@ def registration(item,db,commit=None):
     parents=tree=None
     if commit or head!=item['base']:
         parents,tree=git_proof(repo,item,head,state)
-    report=gates(item['id'],merged=head,db=db)
+    report=gates(item['id'],merged=head,db=db,deployment=item['status']=='DONE')
     bound=binding(item,report,db,state)
     return bound,report,parents,tree
 
 
+def deployment(t, target, *, request_grant=False):
+    """Read-only preflight unless the caller explicitly requests a scoped owner decision."""
+    require(re.fullmatch('[a-zA-Z0-9_.-]{1,100}',target),'invalidTarget')
+    with transaction() as db:
+        item=task(t,db)
+        require(item['status']=='DONE','mergeMissing')
+        event=one("SELECT evidence FROM task_events WHERE task=? AND status='DONE'",t,db=db)
+        recorded=json.loads(event['evidence'])
+        state=managed_state(item,db)
+        require(state.get('merged') and not state.get('recovery'),'checksMissing')
+        bound,report,parents,tree=registration(item,db,recorded['commit'])
+        require(recorded['parents']==parents and recorded['tree']==tree and
+                recorded['evidence']==report['evidence'],'staleReview')
+        summary=digest([item['project'],t,target,recorded,bound[2],report['delivery']])
+        args=(db,item['project'],t,'production','deploy:'+target,summary)
+        grant=approval_id(*args)
+        if request_grant and not grant:
+            return dict(decision=request(*args,'部署目标 '+target+' 合并提交 '+recorded['commit']),digest=summary)
+        require(grant,'deploymentApprovalRequired')
+        return dict(result='PASS',target=target,decision=grant,digest=summary,commit=recorded['commit'],
+                    expires=one('SELECT expires FROM decisions WHERE id=?',grant,db=db)['expires'])
+
+
 def current_binding(item,db):
+    require(item['status']=='READY_FOR_HANDOFF','staleReview')
     return registration(item,db)[0]
 
 
