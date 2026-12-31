@@ -1,11 +1,12 @@
 """Opt-in Orca packet executor. The operator receives mail and runs platform collect."""
 import fcntl
+import json
 import os
 import re
 import select
 import stat
 import time
-from core import ROOT, encode, read, require, save, uid
+from core import ROOT, artifact, audit, digest, encode, file_text, meta, one, read, require, rows, save, task, transaction, uid
 from adapters import bridge
 
 MAIL=ROOT/'data/native-jobs'
@@ -40,6 +41,13 @@ def submit(cfg,request):
         body=note+'\n'+encode(request)
         record=dict(run=run_id,request=request,state='SUBMITTING',instance=instance)
         save(folder/'request.json',record)
+        if request['role']=='reviewer':
+            with transaction() as db:
+                item=task(request['task'],db)
+                if item['status']==rework.FINAL:
+                    require(rework.final_instance(db,item)==instance,'reworkInactive')
+                    rework.note(db,item,'rework.native.request',dict(instance=instance,job=key,
+                                run=run_id,packet=digest(request)))
         rework.check_instance(request,instance)
         receipt=bridge.run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new',
                             '--to','bot:'+request['bot'],'--subject',key,'--body-file','-','--json'],body,30)
@@ -90,6 +98,17 @@ def accept(cfg,key,folder):
                chat=answer['from_handle'],role=req['role'],request=key,mode='advisory; tools not attested')
     save(folder/'proof.json',proof)
     save(folder/'reply.json',reply)
+    if req['role']=='reviewer':
+        with transaction() as db:
+            item=task(req['task'],db)
+            if item['status']==rework.FINAL:
+                instance=saved['instance']
+                require(rework.final_instance(db,item)==instance,'reworkInactive')
+                intent=dict(instance=instance,job=key,run=saved['run'],packet=digest(req))
+                require(intent in rework.records(db,item,'rework.native.request'),'reworkMissingEvidence')
+                rework.check_instance(req,instance)
+                rework.note(db,item,'rework.native.received',dict(instance=instance,job=key,
+                            reply=digest(file_text(reply).encode()),proof=digest(file_text(proof).encode())))
     fd=os.open(signal,os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         require(stat.S_ISFIFO(os.fstat(fd).st_mode),'无效信号文件')
@@ -98,3 +117,51 @@ def accept(cfg,key,folder):
     finally:
         os.close(fd)
     return dict(role=req['role'],task=req['task'],state='RECEIVED')
+
+
+def reconcile_final(item,instance,source):
+    """Only a receipt already validated by collect can finish an interrupted send."""
+    import rework
+    from scheduler.queueing import execution_guard
+    t,p=item['id'],item['project']
+    with transaction() as db:
+        current=execution_guard(item,db)
+        require(current['status']==rework.FINAL and current['head']==item['head'] and
+                rework.final_instance(db,current)==instance,'reworkInactive')
+        row=one("""SELECT state,model FROM agent_instances WHERE id=? AND task=? AND project=?
+                   AND role='reviewer'""",instance,t,p,db=db)
+        if row['state']=='DONE':
+            return
+        receipts=[r for r in rework.records(db,item,'rework.native.received') if r['instance']==instance]
+        require(row['model']=='orca:native' and row['state'] in ('FAILED','INTERRUPTED') and
+                len(receipts)==1,'reworkOutcomeUnknown '+instance)
+        receipt=receipts[0]
+        folder=job(receipt['job'])
+        saved=read(folder/'request.json')
+        req=saved['request']
+        intent=dict(instance=instance,job=receipt['job'],run=saved['run'],packet=digest(req))
+        require(saved['instance']==instance and intent in rework.records(db,item,'rework.native.request') and
+                saved['run']==os.environ.get('FACTORY_ORCA_RUN'),'reworkMissingEvidence')
+        proof=folder/'proof.json'
+        path=folder/'reply.json'
+        require(path.resolve()==path and proof.resolve()==proof and digest(proof)==receipt['proof'],
+                'reworkMissingEvidence')
+        raw=path.read_bytes()
+        require(digest(raw)==receipt['reply'],'reworkMissingEvidence')
+        reply=json.loads(raw)
+        context=req['context'].get('input',req['context'])
+        cfg=read(bridge.BINDING)
+        require(cfg['platform']=='orca' and cfg.get('executor')=='native' and context['source']==source and context['revision']==item['head'] and
+                req['task']==t and req['project']==p and req['role']=='reviewer' and
+                bridge.bindings(cfg)['reviewer']==req['bot'],'reworkMissingEvidence')
+        thread=reply['thread']
+        require(not rows('SELECT id FROM agent_instances WHERE thread=?',thread,db=db),'禁止复用旧上下文')
+        response=dict(role='reviewer',instance=instance,thread=thread,result=reply['result'],
+                      tokens=reply.get('tokens'),revision=item['head'],source=digest(source.encode()))
+        path=meta(p)/'reports'/(instance+'.json')
+        detail=save(path,response)
+        artifact(db,p,t,'reviewer',path)
+        now=time.time()
+        db.execute("UPDATE agent_instances SET state='DONE',ended=?,heartbeat=?,thread=?,result=? WHERE id=?",
+                   (now,now,thread,detail,instance))
+        audit(db,'reviewer','return',p,t,dict(instance=instance,state='DONE',result=detail,recovered=True))

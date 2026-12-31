@@ -227,6 +227,8 @@ def final_receipt(item, source):
     instance = final_instance(None, item)
     if not instance:
         return None
+    from adapters.native import reconcile_final
+    reconcile_final(item, instance, source)
     result = one("""SELECT i.result,i.thread,a.digest FROM agent_instances i JOIN artifacts a
         ON a.path=i.result AND a.task=i.task AND a.project=i.project AND a.kind=i.role
         WHERE i.id=? AND i.task=? AND i.project=? AND i.role='reviewer' AND i.state='DONE'""",
