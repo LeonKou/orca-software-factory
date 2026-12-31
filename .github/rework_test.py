@@ -76,6 +76,7 @@ def exercise(root):
 
     def model(args, payload, timeout):
         request = json.loads(payload)
+        assert 'private-calendar' not in payload
         calls.append(request['role'])
         code = "import sys\nfrom pathlib import Path\nif sys.argv[1] == 'invalid': sys.exit('error')\nif sys.argv[1] == 'save': Path('out.txt').write_text('ok')"
         if request['role'] == 'reviewer':
@@ -230,6 +231,7 @@ def exercise(root):
         findings.clear()
         assert pipeline.review(task('REPAIR'))['result'] == 'PASS'
         assert task('REPAIR')['status'] == 'READY_FOR_HANDOFF'
+        denied(lambda: pipeline.review(task('REPAIR')),'reworkResolved')
         add('DUPLICATE', ' repair ')
         denied(lambda: claim('DUPLICATE'), 'reworkUseMainTask')
         findings.append(dict(severity='P1', location='cli.py:1', reason='original'))
@@ -244,8 +246,26 @@ def exercise(root):
         subprocess.check_output([live/'ai-org', 'handoff', 'RETRY'])
         assert task('RETRY')['status'] == 'READY_FOR_HANDOFF' and task('RETRY')['attempt'] == 2
         assert calls == before_retry and len(rework.records(None, task('RETRY'), 'rework.claim')) == 1
-        add('FRESH')
+        from intake import handle
+        route=dict(origin='assistant',reference='delegated-fix')
+        contract=dict(json.loads(task('MAIN')['contract']),id='FRESH',type='bug',
+                      goal='Correct a single output line',acceptance_criteria=['FRESH'])
+        request=dict(kind='mixed',development=contract,local='private-calendar',**route)
+        assert handle(request)==handle(request)
+        before_calls=len(calls)
+        assert handle(dict(kind='progress',task='FRESH'))['dispatches']==0
+        assert len(calls)==before_calls
         assert pipeline.run('FRESH')['status'] == 'READY_FOR_HANDOFF'
+        reply=handle(dict(kind='result',**route))
+        assert reply==handle(dict(kind='result',**route))
+        assert reply['reply']['to']=='assistant' and reply['reply']['from']=='commander'
+        assert len(reply['reply']['payload']['usage'])==2 and len(reply['reply']['payload']['evidence'])==3
+        for prefix in ('accept','result','reply'):
+            assert len(rows("SELECT id FROM messages WHERE task='FRESH' AND id LIKE ?",prefix+'-%'))==1
+        assert len(calls)==before_calls+2
+        outcome=handle(dict(kind='result',origin='owner',reference='MAIN'))['reply']
+        assert outcome['to']=='owner' and outcome['payload']['status']=='BLOCKED'
+        print('delegation, owner reply, internal receipts, replay and zero-call progress passed')
         import meter
         from stages import describe
         counts = len(calls)

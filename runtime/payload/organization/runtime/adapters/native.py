@@ -70,7 +70,13 @@ def submit(cfg,request,*,before_send=None):
             context=request['context'].get('input',request['context'])
             reply=final_reply(None,item,instance,context['source'])
         else:
-            reply=read(folder/'reply.json')
+            raw=(folder/'reply.json').read_bytes()
+            proof=(folder/'proof.json').read_bytes()
+            with transaction() as db:
+                item=task(request['task'],db)
+                received=dict(instance=instance,job=key,reply=digest(raw),proof=digest(proof),packet=digest(request))
+                require(received in rework.records(db,item,'delivery.native.received'),'reworkMissingEvidence')
+            reply=json.loads(raw)
         return bridge.validate_native_reply(request,reply)
     finally:
         os.close(fd)
@@ -105,19 +111,22 @@ def accept(cfg,key,folder):
     require(not (folder/'accepted').exists(),'回执已领取')
     proof=dict(question=q['id'],response=answer['id'],delivered=q['delivered_at'],answered=answer['delivered_at'],
                chat=answer['from_handle'],role=req['role'],request=key,mode='advisory; tools not attested')
-    save(folder/'proof.json',proof)
-    save(folder/'reply.json',reply)
-    if req['role']=='reviewer':
-        with transaction() as db:
-            item=task(req['task'],db)
-            if item['status']==rework.FINAL:
-                instance=saved['instance']
-                require(rework.final_instance(db,item)==instance,'reworkInactive')
-                intent=dict(instance=instance,job=key,run=saved['run'],packet=digest(req))
-                require(intent in rework.records(db,item,'rework.native.request'),'reworkMissingEvidence')
-                rework.check_instance(req,instance)
-                rework.note(db,item,'rework.native.received',dict(instance=instance,job=key,
-                            reply=digest(file_text(reply).encode()),proof=digest(file_text(proof).encode())))
+    with transaction() as db:
+        item=task(req['task'],db)
+        rework.check_instance(req,saved['instance'])
+        previous=rework.records(db,item,'delivery.native.received')
+        require(not any(record['instance']==saved['instance'] for record in previous),'回执已领取')
+        save(folder/'proof.json',proof)
+        save(folder/'reply.json',reply)
+        rework.note(db,item,'delivery.native.received',dict(instance=saved['instance'],job=key,packet=digest(req),
+                    reply=digest(file_text(reply).encode()),proof=digest(file_text(proof).encode())))
+        if req['role']=='reviewer' and item['status']==rework.FINAL:
+            instance=saved['instance']
+            require(rework.final_instance(db,item)==instance,'reworkInactive')
+            intent=dict(instance=instance,job=key,run=saved['run'],packet=digest(req))
+            require(intent in rework.records(db,item,'rework.native.request'),'reworkMissingEvidence')
+            rework.note(db,item,'rework.native.received',dict(instance=instance,job=key,
+                        reply=digest(file_text(reply).encode()),proof=digest(file_text(proof).encode())))
     fd=os.open(signal,os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         require(stat.S_ISFIFO(os.fstat(fd).st_mode),'无效信号文件')

@@ -8,6 +8,7 @@ from gates import web
 import rework
 import stages
 import meter
+import intake
 
 EDGES={
     'BACKLOG':['DISCOVERY'], 'DISCOVERY':['PLANNING'], 'PLANNING':['READY','AWAITING_APPROVAL'],
@@ -62,7 +63,11 @@ def transition(db,t,new,actor,reason,evidence=None):
     item=task(t,db)
     db.execute('INSERT INTO task_events(task,actor,previous,status,reason,at,revision,attempt,evidence,version) VALUES(?,?,?,?,?,?,?,?,?,?)',(t,actor,old,new,reason,now,item['head'] or item['base'],item['attempt'],encode(evidence),item['version']))
     kind,to={'IN_PROGRESS':('TASK_ASSIGN','builder'),'CODE_REVIEW':('TASK_PROGRESS','commander') if item['attempt']>1 else ('REVIEW_REQUEST','reviewer'),'VERIFYING':('VERIFY_REQUEST','verifier'),'NEEDS_CHANGES':('CHANGE_REQUEST','builder'),'BLOCKED':('TASK_BLOCKED','commander'),'READY_FOR_HANDOFF':('TASK_COMPLETE','release'),'AWAITING_APPROVAL':('DECISION_REQUEST','secretary')}.get(new,('TASK_PROGRESS','commander'))
-    message(db,item,kind,actor,to,dict(status=new,reason=reason,evidence=evidence))
+    sender='commander' if kind in ('TASK_ASSIGN','REVIEW_REQUEST','VERIFY_REQUEST','CHANGE_REQUEST') else actor
+    if new=='AWAITING_FINAL':
+        kind,sender,to='REVIEW_REQUEST','commander','reviewer'
+    if new!='BLOCKED' or not rows("SELECT 1 FROM messages WHERE task=? AND id LIKE 'accept-%'",t,db=db):
+        message(db,item,kind,sender,to,dict(status=new,reason=reason,evidence=evidence))
     if new not in ACTIVE:
         db.execute('DELETE FROM task_locks WHERE task=?',(t,))
         db.execute('UPDATE tasks SET owner=NULL WHERE id=?',(t,))
@@ -70,6 +75,7 @@ def transition(db,t,new,actor,reason,evidence=None):
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND n=?',(now,new,t,item['attempt']))
         else:
             db.execute('UPDATE task_attempts SET ended=?,result=? WHERE task=? AND ended IS NULL',(now,new,t))
+    intake.publish(db,item,actor)
     audit(db,actor,'transition',item['project'],t,dict(previous=old,status=new,reason=reason))
     return task(t,db)
 
@@ -107,26 +113,32 @@ def validate(c):
     return c
 
 
-def enqueue(c):
+def enqueue(c, *, origin='owner', reference=None, require_main=False):
     validate(c)
     p=c['project_id']
     t=c.get('id') or uid('T')
     require(re.fullmatch('[A-Za-z][A-Za-z0-9_-]{2,63}',t),'无效任务编号')
+    reference=reference or t
     with transaction() as db:
         info=project(p,db)
         prior=rows('SELECT * FROM tasks WHERE id=?',t,db=db)
         if prior:
             require(json.loads(prior[0]['contract'])==c,'任务编号已绑定其他合同')
+            accepted=rows("SELECT id FROM messages WHERE task=? AND id LIKE 'accept-%'",t,db=db)
+            if require_main:
+                require(accepted,'invalidOrigin')
+            if accepted:
+                require(accepted[0]['id']=='accept-'+digest([origin,reference]),'invalidOrigin')
             return prior[0]
         root=Path(info['root'])
         require(git(root,'rev-parse','--show-toplevel')==str(root),'执行需已注册的 Git 根')
         base=git(root,'rev-parse','HEAD')
         if root==ROOT/'examples'/p:
-            origin=git(root,'config','--local','--default','','--get','factory.source')
-            if origin:
+            source=git(root,'config','--local','--default','','--get','factory.source')
+            if source:
                 branch=git(root,'branch','--show-current')
-                require(not refresh_intent(p,db) and Path(origin).resolve()==Path(origin) and git(origin,'branch','--show-current')==branch
-                        and git(origin,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
+                require(not refresh_intent(p,db) and Path(source).resolve()==Path(source) and git(source,'branch','--show-current')==branch
+                        and git(source,'rev-parse','HEAD')==base,'baselineChanged: re-import the project before freezing a task')
         require(not c.get('base_revision') or c['base_revision']==base,'基线已变化')
         now=time.time()
         db.execute("INSERT INTO tasks(id,project,contract,status,priority,risk,base,created,updated) VALUES(?,?,?,'BACKLOG',?,?,?,?,?)",(t,p,encode(c),c['priority'],c['risk'],base,now,now))
@@ -139,6 +151,9 @@ def enqueue(c):
         transition(db,t,'DISCOVERY','scheduler','核实 Git 根和基线')
         transition(db,t,'PLANNING','scheduler',stages.VERSION)
         stages.freeze(db,task(t,db))
+        if require_main:
+            require(rework.root_task(db,task(t,db))['id']==t,'reworkUseMainTask')
+        intake.accept(db,task(t,db),origin,reference)
         op=protection(c)
         if op:
             did=request(db,p,t,op,t,digest([base,c]),c['goal'])

@@ -133,8 +133,9 @@ def review(item, *, nonce=None):
     packet=dict(project_baseline=context(p)['baseline'],contract=json.loads(item['contract']),
                 base_revision=item['base'],revision=item['head'],source=committed_source(item).decode(),
                 diff=git(location(item),'diff','--no-ext-diff','--no-textconv',item['base'],item['head']),principles=(ROOT/'brain/principles/CORE.md').read_text())
-    if item['status']==rework.FINAL and item['attempt']>1:
+    if item['status']==rework.FINAL and item['attempt']>1 and rework.records(None,item,'rework.resolved'):
         packet['target']=rework.window(None,item)['proof']
+        packet['review_scope']='仅定向复验原阻断和受影响路径。新建议入待办，重大风险单列阻断。'
         packet['verified']=one("SELECT id FROM evidence WHERE task=? AND attempt=? AND revision=? AND result='PASS' ORDER BY rowid DESC LIMIT 1",t,item['attempt'],item['head'])
     answer=rework.final_receipt(item,packet['source']) if item['status']==rework.FINAL else None
     if answer is None:
@@ -240,7 +241,7 @@ def read_receipt(db,item,instance,role,path,thread,frozen):
     raw=expected.read_bytes()
     require(digest(raw)==row['digest'],'实例工件变化')
     receipt=json.loads(raw,object_pairs_hook=unique_fields)
-    require(isinstance(thread,str) and thread.strip() and receipt['instance']==instance and
+    require(isinstance(receipt.get('result'),str) and isinstance(thread,str) and thread.strip() and receipt['instance']==instance and
             receipt['thread']==thread and receipt['role']==role,'实例上下文不符')
     if frozen:
         require(receipt['task']==item['id'] and receipt['project']==item['project'] and
@@ -271,6 +272,9 @@ def gates(t,merged=None,db=None,*,rebuild=False,deployment=False):
         require(r['state']=='DONE' and r['role']=='reviewer' and r['thread'] and r['thread']!=builder['thread'] and r['result']=='PASS','独立审查缺失或失败')
         require(not any(f['severity'] in ('P0','P1') for f in json.loads(r['findings'])),'阻断缺陷')
         require(builder['id']!=r['instance'] and builder['ended']<=r['at'],'独审实例或时间不符')
+        require(not rows("SELECT 1 FROM agent_instances WHERE task=? AND state='RUNNING'",t,db=db),'复核在途')
+        latest=one("SELECT id,state FROM agent_instances WHERE task=? AND role='reviewer' ORDER BY rowid DESC LIMIT 1",t,db=db)
+        require(latest==dict(id=r['instance'],state='DONE'),'最新独审缺失或失败')
         built=read_receipt(db,item,builder['id'],'builder',builder['result'],builder['thread'],frozen)
         require(candidate_text(built).encode()==committed_source(item),'开发工件与候选不符')
         receipt=read_receipt(db,item,r['instance'],'reviewer',r['path'],r['thread'],frozen)
@@ -295,6 +299,7 @@ def gates(t,merged=None,db=None,*,rebuild=False,deployment=False):
         require(data['project_id']==item['project'] and data['task_id']==t and data['attempt_id']==item['attempt'] and data['artifact_path']==ev['path'],'证据归属不符')
         require(data['contract']==digest(c) and data['source']==digest(committed_source(item)) and data['revision']==item['head'],'证据过期')
         if frozen:
+            require(frozen['delivery']==t,'deliveryPlanChanged')
             inputs=stages.condition_inputs(c,digest(committed_source(item)),ev['driver'])
             require(not stages.invalidated(data.get('inputs',{}),inputs),'验收条件已变化')
         checks_needed=set(c['required_evidence'])
@@ -323,7 +328,7 @@ def gates(t,merged=None,db=None,*,rebuild=False,deployment=False):
             if recovery:
                 require(last_delivery(item,db).get('recovery')==recovery['previousEvidence'],'交接保全尚未完成')
             report['delivery']=check_delivery(item,report)
-    except (ValueError,OSError,KeyError,TypeError) as exc:
+    except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
         if checks['9']=='PASS':
             report['deliveryInvalid']=True
         checks['9']='BLOCKED'

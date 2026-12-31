@@ -22,7 +22,8 @@ from zoneinfo import ZoneInfo
 KIT=Path(__file__).resolve().parent
 PAYLOAD=KIT/'payload'
 MARK='factory-portable-v1'
-AUTO_FROM={'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
+AUTO_FROM={'d3f9cbef94d955c5a591c6a449a560a1517fd81d2f471a152be7c81b09037673',
+             'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
              '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
              'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e',
              'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
@@ -237,7 +238,10 @@ def stage_skills(site,live,preview=False,prior_roles=None):
             if launcher.exists():
                 path.parent.mkdir(parents=True,exist_ok=True)
                 if not entry.exists() or digest(entry)!=digest(launcher):
-                    need(not entry.exists(),'角色入口冲突 '+role)
+                    if entry.exists():
+                        known='7219be1bd0c527791ddaa07e91b16d725ef2bfb7df4668b99e33f1b9285c23ec'
+                        restoring=prior_roles and digest(entry)==digest(PAYLOAD/'scripts/role_entry.py')
+                        need(restoring or digest(entry)==known,'角色入口冲突 '+role)
                     shutil.copyfile(launcher,entry)
                     applied.append(role)
                 if marker.exists():

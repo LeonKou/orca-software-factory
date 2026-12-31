@@ -178,6 +178,11 @@ const dictionary = {
  backupHelp:['Stop dispatch before backup, upgrade or rollback. Uninstall deletes managed data, clones and snapshots. Export wanted files first.','备份、升级和回滚前先停派。卸载将删除托管数据、克隆和快照，请先导出所需文件。','バックアップ、更新、復元の前に実行を停止してください。削除時に管理データ、複製、スナップショットが消去されます。必要なファイルを保存してください。','백업, 업그레이드, 복원 전에 실행을 중단하세요. 제거 시 관리 데이터, 복제본 및 스냅샷이 삭제됩니다. 필요한 파일을 먼저 저장하세요.'],
  decision:['Owner decision','主人决策','所有者の判断','소유자 결정'],approve:['Approve','批准','承認','승인'],reject:['Reject','拒绝','却下','거절'],defer:['Defer','延后','保留','보류'],workspace:['Select a local Orca workspace.','请选择本地 Orca 工作区。','ローカルワークスペースを選択してください。','로컬 작업 공간을 선택하세요.'],
  terminal:['Open the new Factory terminal and confirm the exact operation and ID yourself.','请切换到新建的 Factory 终端，亲自核对操作和编号并确认。','新しい端末で操作と ID を確認し、ご自身で入力してください。','새 터미널에서 작업과 ID를 직접 확인하고 입력하세요.'],
+ stage:['Plan and usage','计划与用量','計画と使用量','계획 및 사용량'],
+ usage:['Dispatches · receipts · input / output / cache · USD','派工 · 回执 · 输入 / 输出 / 缓存 · 美元','派遣 · 応答 · 入力 / 出力 / キャッシュ · 米ドル','배정 · 응답 · 입력 / 출력 / 캐시 · USD'],
+ efficiency:['Attempts · repairs · blocked · reused · mean seconds','尝试 · 返工 · 阻断 · 复用 · 平均秒数','試行 · 修正 · 停止 · 再利用 · 平均秒数','시도 · 재작업 · 차단 · 재사용 · 평균 초'],
+ missingUsage:['Unknown','未知','不明','알 수 없음'],
+ oldUsage:['Earlier instances without a ledger','缺少分阶段记录的历史实例','記録のない以前の実行','기록 없는 이전 실행'],
  evidence:['Evidence','证据','証跡','증거'],video:['Play recording','播放录像','録画を再生','녹화 재생'],history:['History','历史','履歴','기록'],reviews:['Independent review','独立审查','独立レビュー','독립 검토'],criteria:['Acceptance criteria','验收条件','受入条件','인수 기준'],attempt:['Attempt','轮次','試行','시도'],quality:['Passed / total verifications','验收通过 / 总数','検証合格 / 合計','검증 통과 / 전체'],details:['Details','详情','詳細','상세'],
  stopped:['Dispatch stopped','已停派','実行停止中','실행 중단됨'],sourceData:['Original record','原始记录','元の記録','원본 기록'],
  MERGE_BLOCKED:['Post-merge recheck failed','合并后复核失败','マージ後の再確認に失敗','병합 후 재검사 실패'],
@@ -804,6 +809,21 @@ function maintenancePanel(){
 function reportsPanel(){
   const info=block('quality')
   info.append(element('b',board?board.quality.passed+' / '+board.quality.total:'—','numeric'))
+  if(board?.quality.usage){
+    const q=board.quality
+    const unknown=translate('missingUsage')
+    const efficiency=block('efficiency')
+    efficiency.append(element('code',[q.attempts,q.repairs,q.blocked,q.reused,q.seconds??unknown].join(' · ')))
+    const usage=block('usage')
+    usage.append(element('p',translate('oldUsage')+' · '+q.unmetered))
+    if(!q.usage.length)usage.append(element('p',unknown))
+    for(const item of q.usage){
+      const measure=(value,count)=>count===item.dispatches?value:unknown+' ('+count+'/'+item.dispatches+')'
+      const tokens=[measure(item.inputTokens,item.inputs),measure(item.outputTokens,item.outputs),measure(item.cachedTokens,item.caches)]
+      usage.append(element('p',[item.project,item.task,item.stage].filter(Boolean).join(' · ')),
+        element('code',[item.dispatches,item.receipts,tokens.join(' / '),measure(item.costMicros/1000000,item.billed)].join(' · ')))
+    }
+  }
   for(const task of board?.tasks || [])info.append(button(task.id+' · '+task.title,()=>openDrawer('details',task.id)))
 }
 async function readMedia(file,video,target,task){
@@ -850,7 +870,7 @@ async function detailsPanel(task){
   if(state.managed && bridge && state.stage==='installed'){
     const actions=block('executor')
     const run=field(actions,'runId')
-    const options=['gate']
+    const options=['stage','gate']
     if(['READY','NEEDS_CHANGES'].includes(data.status))options.push('dispatch')
     if(data.status==='AWAITING_APPROVAL')options.push('resumeTask')
     if(data.status==='HANDOFF_BLOCKED'){

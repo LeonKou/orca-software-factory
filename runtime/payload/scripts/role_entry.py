@@ -31,7 +31,12 @@ def main():
         binding = json.loads((root / 'data/platform.json').read_text())['bots'][role]
         if binding['id'] != bot['id'] or binding['home'] != str(home):
             raise ValueError('roleBinding')
-    if len(sys.argv) < 2 or sys.argv[1] not in spec['tools'] or spec['tools'] != policy['on_demand']:
+    commands = set(spec['tools']) | {'stage'}
+    if role == 'commander':
+        commands.add('intake')
+    if role == 'release':
+        commands.add('deploy-check')
+    if len(sys.argv) < 2 or sys.argv[1] not in commands or spec['tools'] != policy['on_demand']:
         raise ValueError('roleCommandDenied ' + role)
     # No relay for worker-start, dispatch:<id> follow-ups or arbitrary raw commands.
     os.execv('/usr/bin/python3', ['python3', '-I', '-B', str(root / 'ai-org'), *sys.argv[1:]])

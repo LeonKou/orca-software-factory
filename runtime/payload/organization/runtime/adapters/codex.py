@@ -55,7 +55,8 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
             deadline=min(item['deadline'],deadline or item['deadline'])
         timeout=min(limits['agent']['max_seconds'],(deadline or start+3600)-start)
         require(timeout>1,'执行时间预算已用尽')
-        meter.reserve(db,p,bound_task,instance,role,user_goal,kind,start+timeout)
+        expires=start+timeout
+        meter.reserve(db,p,bound_task,instance,role,user_goal,'orca:native' if native else kind,expires)
         db.execute('INSERT INTO agent_instances(id,role,project,task,started,heartbeat,state,model) VALUES(?,?,?,?,?,?,?,?)',(instance,role,p,t,start,start,'RUNNING','orca:native' if native else kind+':'+effort))
         audit(db,role,'invoke',p,t,dict(instance=instance,effort=effort))
     args=[cfg.get('codex'),'exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--json']
@@ -155,6 +156,7 @@ def invoke(role, p, goal, context, t=None, deadline=None, *, user_goal):
                 execution_guard(bound_task,db)
             else:
                 rework.advisory(p,db)
+            require(time.time()<expires,'deliveryExpired')
             require(not rows('SELECT id FROM agent_instances WHERE thread=?',thread,db=db),'禁止复用旧上下文')
             require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(p,db)['status'] not in ('PAUSED','ARCHIVED','BLOCKED'),'调用期间已停派')
             detail=save(path,response)

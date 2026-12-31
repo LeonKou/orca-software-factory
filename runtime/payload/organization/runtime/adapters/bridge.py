@@ -129,7 +129,8 @@ def native_send(cfg,role,project,goal,run_id,read_only=False):
         body=('软件工厂便携版原生只读连通性测试。仅根据本次校验请求答复，不执行项目操作，不读项目、文件、凭据或历史消息，不派工。请只用 Orca orchestration reply 原线程回复一个纯 JSON 对象，勿用代码围栏。逐字保留 protocol、request、project、task、role、bot、skill_sha256 及其值，另加 status 为 OK、tools 为空数组、thread 为 request 的值、result 为一句中文说明本角色的职责。无需返回 deadline。\n'+encode(req))
     record=ROOT/'data/outbox'/(req['request']+'.json')
     with transaction() as db:
-        meter.reserve(db,project,None,req['request'],role,goal,'orca:native',req['deadline'])
+        intent=encode([role,run_id,req['bot'],goal]) if read_only else goal
+        meter.reserve(db,project,None,req['request'],role,intent,'orca:native',req['deadline'])
         save(record,dict(request=req,run=run_id,state='SUBMITTING'))
         meter.sent(db,project,None,req['request'])
     receipt=run([cfg['cli'],'orchestration','send','--run',run_id,'--type','question','--chat','new','--to','bot:'+req['bot'],'--subject',req['request'],'--body-file','-','--json'],body,30)
@@ -165,7 +166,9 @@ def native_receive(cfg,key):
         if current['state']=='RECEIVED':
             require(current['reply']==data,'deliveryReceiptConflict')
             return data
-        meter.settle(db,req['project'],None,key,'DONE')
+        # Legacy outbox packets have no reservation. Their immutable request remains the receipt key.
+        if any(row['instance']==key for row in meter.journal(db,req['project'],None)):
+            meter.settle(db,req['project'],None,key,'DONE')
         db.after_commit.append(lambda: save(record,dict(saved,state='RECEIVED',reply=data,message=reply['thread_id'],response=reply['id'])))
     return data
 

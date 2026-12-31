@@ -21,17 +21,35 @@ def daily(db, p):
     limits = config('budgets.yaml')
     now = time.time()
     today = now - (now + 28800) % 86400
-    # Old outbox entries predate the journal. Never count a new native packet twice.
-    outbox = [read(f) for f in (ROOT/'data/outbox').glob('native-*.json') if f.stat().st_mtime >= today-1200]
-    active = [entry for entry in outbox if entry['request']['deadline'] > now and entry['state'] != 'RECEIVED']
+    # New native reservations survive lost files. Legacy outbox records still count.
+    native = rows("""SELECT project,at,details FROM audit_logs WHERE task IS NULL AND action='call.reserve'
+                     AND json_extract(details,'$.provider')='orca:native' AND at>=?""", today-1200, db=db)
+    active = set()
+    recorded = set()
     calls = rows('SELECT project FROM agent_instances WHERE started>=?', today, db=db)
-    calls.extend(entry['request'] for entry in outbox if entry['request']['deadline']-1200>=today)
+    for record in native:
+        entry = json.loads(record['details'])
+        key = entry['instance']
+        recorded.add(key)
+        if record['at']>=today:
+            calls.append(record)
+        if entry['deadline']>now and not rows("""SELECT 1 FROM audit_logs WHERE action='call.settle'
+                AND json_extract(details,'$.instance')=?""",key,db=db):
+            active.add(key)
+    for path in (ROOT/'data/outbox').glob('native-*.json'):
+        if path.stem in recorded or path.stat().st_mtime<today-1200:
+            continue
+        entry=read(path)
+        if entry['request']['deadline']>now and entry['state']!='RECEIVED':
+            active.add(path.stem)
+        if path.stat().st_mtime>=today:
+            calls.append(entry['request'])
     running = one("SELECT count(*) n FROM agent_instances WHERE state='RUNNING'", db=db)['n']
     require(running + len(active) < limits['agent']['max_inflight'], 'deliveryConcurrent')
     counts = [(len(calls), limits['organization']['max_calls_day']),
               (sum(c['project']==p for c in calls), limits['project']['max_calls_day'])]
     require(all(n < cap for n, cap in counts), 'deliveryDailyLimit')
-    return [threshold(n+1, cap) for n, cap in counts]
+    return [threshold(n, cap) for n, cap in counts]
 
 
 def journal(db, p, t):
@@ -102,10 +120,12 @@ def reserve(db, p, item, instance, role, goal, provider, deadline):
             used = sum(r['stage']==stage for r in ledger)
             require(used < cap, 'reworkStageLimit')
             limits.append(threshold(used+1,cap))
+            limits.append(threshold(len(ledger)+1,plan['budget']['max_calls']))
         # Changes to task number, instance, owner, thread or SHA cannot buy another call.
         context = None
         if stage=='recheck':
             state = managed_state(item,db)
+            require(item['attempt']==1 or state.get('merged') or state.get('recovery'), 'reworkResolved')
             context = [bool(state.get('merged')),item['status']]
         intent = digest([p,t,stage,context])
     else:
@@ -118,6 +138,9 @@ def reserve(db, p, item, instance, role, goal, provider, deadline):
     require(not any(r['intent']==intent for r in ledger), 'reworkAlreadySent')
     require(not one('SELECT stopped FROM organizations',db=db)['stopped'] and project(p,db)['status']=='ACTIVE',
             'deliveryInactive')
+    if item and any(label in ('warn','finish') for label in limits):
+        from scheduler.queueing import message
+        message(db,item,'BUDGET_WARNING','scheduler','commander',dict(stage=stage,limits=limits))
     audit(db,role,'call.reserve',p,t,dict(instance=instance,stage=stage,delivery=t,role=role,
           intent=intent,provider=provider,state='RESERVED',limits=limits,deadline=deadline))
 
@@ -155,6 +178,9 @@ def settle(db, p, t, instance, state, usage=None, model=None):
     if prior:
         require(json.loads(prior[0]['details'])==data, 'deliveryReceiptConflict')
         return
+    if state not in ('UNSENT','INTERRUPTED'):
+        require(rows("""SELECT id FROM audit_logs WHERE project=? AND task IS ? AND action='call.sent'
+                        AND json_extract(details,'$.instance')=?""",p,t,instance,db=db), 'deliveryReservationMissing')
     if t and state in ('FAILED','UNSENT','INTERRUPTED'):
         progress(db, task(t,db), state, instance)
     audit(db,'scheduler','call.settle',p,t,data)
@@ -171,9 +197,10 @@ def repair_end(db, item, first):
         end = min(end, first+budget['rework_seconds'])
     # Require the actual build reservation and settlement before lifting the legacy ceiling.
     builds = [r for r in journal(db,item['project'],item['id']) if r['stage']=='build' and r['state']=='DONE']
-    if not rows("SELECT 1 FROM audit_logs WHERE project=? AND task=? AND action='call.sent'",
-                item['project'],item['id'],db=db):
+    if len(builds)!=1 or not rows("""SELECT 1 FROM audit_logs WHERE project=? AND task=? AND action='call.sent'
+                                  AND json_extract(details,'$.instance')=?""",
+                                  item['project'],item['id'],builds[0]['instance'],db=db):
         return min(end,fallback)
-    if len(builds)!=1 or budget['parallel']!=1 or budget['stalled']!=2 or budget['calls']['repair']!=1:
+    if budget['parallel']!=1 or budget['stalled']!=2 or budget['calls']['repair']!=1 or budget['calls']['final']!=1:
         return min(end,fallback)
     return end

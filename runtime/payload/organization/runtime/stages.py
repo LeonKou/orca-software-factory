@@ -14,7 +14,7 @@ STEPS = {
     'repair': ('builder', 'one correction and targeted test'),
     'final': ('reviewer', 'one independent targeted verdict'),
     'handoff': ('release', 'verified local package'),
-    'accept': ('secretary', 'owner grant and verified merge'),
+    'accept': ('commander', 'owner grant and verified merge'),
 }
 
 
@@ -35,7 +35,12 @@ def plan(contract, base, root):
     if 'rework_seconds' in budget:
         require(type(budget['rework_seconds']) is int and 0 < budget['rework_seconds'] <= budget['max_minutes']*60,
                 'invalidReworkDeadline')
-    return dict(version=VERSION, delivery=root, base=base, contract=digest(contract),
+    roles=['commander','builder','reviewer','verifier','release']
+    if protected:
+        roles.append('secretary')
+    if level>=3:
+        roles.append('architect')
+    return dict(version=VERSION, delivery=root, base=base, contract=digest(contract), roles=roles,
                 goal=contract['goal'], criteria=rework.criteria(contract), scope=contract['allowed_paths'],
                 risk='L'+str(level), owner='commander', supervisor='super-assistant',
                 approval=protected, checks=checks, stages={name: dict(role=role, exit=exit_condition)
@@ -60,6 +65,7 @@ def locked(db, item):
     require(len(saved)==1, 'deliveryPlanChanged')
     frozen = saved[0]
     require(frozen == plan(json.loads(item['contract']), item['base'], frozen['delivery']), 'deliveryPlanChanged')
+    require(task(frozen['delivery'],db)['project']==item['project'],'deliveryPlanChanged')
     return frozen
 
 

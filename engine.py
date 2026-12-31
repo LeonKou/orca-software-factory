@@ -15,10 +15,11 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-MANIFEST = 'a014e6609d4dab67d7b7892804a0f6c9cc0d9a61e63e847f4a56f374875b959d'
-INDEX = 'e7c2295138c0a84f42a45ad7731d4b3f3070be8fc0ed97a50fcac7d2837b6362'
-DEPLOY = '0163df477c67e9de81f2ad23ef6ce03dfba9fb68d7503ea6606eaca0bf8f4af9'
-PUBLIC_PREVIOUS = {'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
+MANIFEST = 'bd2d303763200be221c72348c0bb669ca9543b1225c35651f7ea89cbee1154d2'
+INDEX = '1688ccfaef60348cb967fabc34ac5affaa2737712f1e5a94a3e582216af89a7e'
+DEPLOY = '5c14535d4998d8f5886f4450f4d7d0513cfec68849546b33e939d66ef14a2ed1'
+PUBLIC_PREVIOUS = {'d3f9cbef94d955c5a591c6a449a560a1517fd81d2f471a152be7c81b09037673',
+             'b37596dee4f4cb12f2b5b7e001a095bb92478db0081238a8cb54de78d25e3525',
              '9bc631ad01cfc208f1321a34f2fbe3ef5f67ff549a75148bcf9adca1c6708b02',
              'b900ea43b6eabb24a8af502407208e9db517b32e6acbca6298e0e80e806ddb0e',
              'b4c304951c871ddb39116b260660770b7bd94a993573b595a69b5eaa1a3f4725',
@@ -231,6 +232,27 @@ def board(root, cursor):
         decisions = query(db,"SELECT id,project,task,level,operation,status FROM decisions WHERE status IN ('PENDING','DEFERRED')")
         leases = db.execute('SELECT count(*) FROM task_locks').fetchone()[0]
         quality = query(db,"SELECT count(*) total,coalesce(sum(result='PASS'),0) passed FROM evidence")[0]
+        quality.update(query(db,"""SELECT count(*) attempts,coalesce(sum(n>1),0) repairs,
+            round(avg(ended-started),1) seconds FROM task_attempts""")[0])
+        quality['blocked']=sum(t['status'] in ('BLOCKED','PAUSED','MERGE_BLOCKED','HANDOFF_BLOCKED','FAILED') for t in tasks)
+        quality['reused']=db.execute("SELECT count(*) FROM audit_logs WHERE action='delivery.reuse'").fetchone()[0]
+        quality['usage']=query(db,"""SELECT r.project,r.task,json_extract(r.details,'$.stage') stage,
+            count(*) dispatches,count(s.id) receipts,
+            count(json_extract(s.details,'$.input_tokens')) inputs,
+            count(json_extract(s.details,'$.output_tokens')) outputs,
+            count(json_extract(s.details,'$.cached_input_tokens')) caches,
+            count(json_extract(s.details,'$.cost_usd_micros')) billed,
+            sum(json_extract(s.details,'$.input_tokens')) inputTokens,
+            sum(json_extract(s.details,'$.output_tokens')) outputTokens,
+            sum(json_extract(s.details,'$.cached_input_tokens')) cachedTokens,
+            sum(json_extract(s.details,'$.cost_usd_micros')) costMicros
+            FROM audit_logs r JOIN audit_logs d ON d.action='call.sent' AND d.project=r.project
+              AND d.task IS r.task AND json_extract(d.details,'$.instance')=json_extract(r.details,'$.instance')
+            LEFT JOIN audit_logs s ON s.action='call.settle' AND s.project=r.project AND s.task IS r.task
+              AND json_extract(s.details,'$.instance')=json_extract(r.details,'$.instance')
+            WHERE r.action='call.reserve' GROUP BY r.project,r.task,stage ORDER BY max(r.id) DESC""")
+        quality['unmetered']=db.execute("""SELECT count(*) FROM agent_instances i WHERE NOT EXISTS
+            (SELECT 1 FROM audit_logs a WHERE a.action='call.reserve' AND json_extract(a.details,'$.instance')=i.id)""").fetchone()[0]
     backend = root/'data/platform.json'
     mode = document(backend).get('platform') if backend.exists() else None
     check(mode in (None,'orca','ade'),'binding')
@@ -376,6 +398,8 @@ def operate(root):
         if (root/'data/platform.json').exists():
             verify_binding(root)
         return cli(root,action)
+    if action=='intake':
+        return run(root/'ai-org','intake',stdin=json.dumps(REQUEST['contract']),cwd=root)
     if action in ('ade','library'):
         return run(root/'ai-org',action,REQUEST['name'],stdin=json.dumps(REQUEST['contract']),cwd=root,timeout=480)
     if action=='botSkill':
@@ -509,7 +533,8 @@ def main():
         return board(root,REQUEST.get('cursor',{}))
     if ACTION=='details':
         return details(root,REQUEST['task'])
-    if ACTION not in ('collect','stop'):
+    inspection=ACTION in ('stage','gate') or (ACTION=='intake' and REQUEST['contract']['kind'] in ('progress','result'))
+    if not inspection and ACTION not in ('collect','stop'):
         lock=plain(BASE/'operation.lock').open('a')
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -551,7 +576,7 @@ def main():
     try:
         return operate(root)
     finally:
-        readonly=ACTION in ('stage','gate') or (ACTION=='ade' and REQUEST.get('name')=='review')
+        readonly=ACTION in ('stage','gate','intake') or (ACTION=='ade' and REQUEST.get('name')=='review')
         if not readonly and ACTION not in ('bots','botSkill','probe','dashboard','export','collect','challenge','installTools'):
             cli(root,'dashboard')
 

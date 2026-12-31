@@ -39,7 +39,7 @@ for group,usage in [
     ('budget decisions','[PROJECT]'),('dispatch','[TASK]'),('resume','[TASK]'),('approve reject defer','DECISION [MINUTES] [CONDITIONS]'),
     ('rollback','TASK'),('autopilot night-shift','[--preview]'),('learn','TASK PROBLEM REMEDY EVENT_ID'),
     ('experiment','PROPOSAL'),('upgrade version-rollback','VERSION'),('enqueue','CONTRACT.json'),
-    ('ade library','OP'),('capability-report',''),('agent','ROLE PROJECT GOAL'),('workflow','PROJECT TYPE SUBJECT'),('advance block','FLOW ARTIFACT_OR_REASON'),
+    ('intake',''),('ade library','OP'),('capability-report',''),('agent','ROLE PROJECT GOAL'),('workflow','PROJECT TYPE SUBJECT'),('advance block','FLOW ARTIFACT_OR_REASON'),
     ('workflows dashboard recover metrics evolution-report phases capability-test','')]:
     for name in group.split():
         USAGE[name]=usage
@@ -116,6 +116,9 @@ def execute(cmd,args):
     if cmd=='capability-report':
         from capabilities import report as capability_report
         return capability_report()
+    if cmd=='intake':
+        from intake import handle
+        return handle(json.load(sys.stdin))
     if cmd in ('ade','library'):
         if cmd=='ade':
             from lifecycle import operate
